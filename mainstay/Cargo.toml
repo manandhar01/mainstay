@@ -1,0 +1,78 @@
+[package]
+name = "mainstay"
+description = "Shared parts for self-hosted axum and Postgres apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+password = ["dep:argon2", "dep:tokio"]
+bcrypt = ["password", "dep:bcrypt"]
+http = ["dep:anyhow", "dep:axum", "dep:serde_json", "dep:serde_path_to_error", "dep:tower-http", "dep:tracing"]
+validate = ["http", "dep:validator"]
+db = ["http", "dep:sqlx", "dep:tokio"]
+server = ["dep:anyhow", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tower", "dep:tracing"]
+openapi = ["http", "dep:utoipa"]
+
+[dependencies]
+base64.workspace = true
+envy.workspace = true
+hex.workspace = true
+rand.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+anyhow = { workspace = true, optional = true }
+argon2 = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+bcrypt = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+serde_path_to_error = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
+
+[dev-dependencies]
+tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
+mainstay-test = { path = "../mainstay-test" }
+sqlx = { workspace = true, features = ["macros", "migrate"] }
+anyhow.workspace = true
+tempfile = "3"
+tower.workspace = true
+http-body-util.workspace = true
+tracing-subscriber.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+serde_json.workspace = true
+
+[[example]]
+name = "app"
+required-features = ["db", "password", "server"]
+
+[[test]]
+name = "health"
+required-features = ["db"]
+
+[[test]]
+name = "serve"
+required-features = ["server"]
+
+[[test]]
+name = "workers"
+required-features = ["server"]
+
+[[test]]
+name = "web"
+required-features = ["http"]
+
+[lints]
+workspace = true

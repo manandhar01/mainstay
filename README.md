@@ -1,0 +1,48 @@
+# mainstay
+
+Shared parts for self-hosted apps on axum 0.8 and Postgres (sqlx 0.9): one tested copy of the code
+each app would otherwise carry itself. It isn't a framework: an app keeps its own `main`, router,
+state and tables, and calls what it needs.
+
+## Use
+
+```toml
+[dependencies]
+mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.1.0", features = ["db", "password", "server"] }
+
+[dev-dependencies]
+mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.1.0" }
+```
+
+Pin a tag. `0.x.0` may need changes in the app, listed in [CHANGELOG.md](CHANGELOG.md); `0.x.y` never
+does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts fit together.
+
+| Feature | Modules |
+|---|---|
+| always | `config`, `limit`, `patch`, `secret`, `token` |
+| `password` | `password` (Argon2id) |
+| `bcrypt` | reading old bcrypt hashes; turns on `password` |
+| `http` | `client_ip`, `cookie`, `csrf`, `error`, `json`, `list`, `web` |
+| `validate` | `json::ValidJson`, with `validator` rules; turns on `http` |
+| `db` | `health`, and database errors in `error`; turns on `http` |
+| `server` | `serve`, `workers` |
+| `openapi` | `utoipa` schemas; turns on `http` |
+
+An app that sets profiles for its own build should keep `argon2` and `blake2` optimised in `dev`, or
+each password check takes about a second in tests:
+
+```toml
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+```
+
+`mainstay-test` gives each test its own migrated database on the server in `DATABASE_URL`, and a client
+for sending requests to a router. It drops only databases named `<app>_t_…` and `<app>_tpl_…`.
+
+## Work on it
+
+`scripts/check.sh` runs everything CI does. It needs a Postgres whose user may create databases: the
+one in `DATABASE_URL`, or `localhost:5432`.

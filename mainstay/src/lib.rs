@@ -1,0 +1,30 @@
+//! Shared parts for self-hosted axum and Postgres apps. Each module works on plain
+//! values and stands alone; nothing is on by default and nothing starts by itself.
+
+#[cfg(feature = "http")]
+pub mod client_ip;
+pub mod config;
+#[cfg(feature = "http")]
+pub mod cookie;
+#[cfg(feature = "http")]
+pub mod csrf;
+#[cfg(feature = "http")]
+pub mod error;
+#[cfg(feature = "db")]
+pub mod health;
+#[cfg(feature = "http")]
+pub mod json;
+pub mod limit;
+#[cfg(feature = "http")]
+pub mod list;
+#[cfg(feature = "password")]
+pub mod password;
+pub mod patch;
+pub mod secret;
+#[cfg(feature = "server")]
+pub mod serve;
+pub mod token;
+#[cfg(feature = "http")]
+pub mod web;
+#[cfg(feature = "server")]
+pub mod workers;
