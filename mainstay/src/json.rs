@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, error::Category, value::RawValue};
 
 use crate::error::{Error, FormErrors, Result};
 
@@ -21,10 +21,18 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Json<T> {
     type Rejection = Error;
 
     async fn from_request(req: Request, state: &S) -> Result<Self> {
-        let axum::Json(value) = axum::Json::<Value>::from_request(req, state)
+        // The text of it, known to be JSON. As a `Value`, a small body can fill a lot of memory.
+        let axum::Json(text) = axum::Json::<Box<RawValue>>::from_request(req, state)
             .await
             .map_err(refusal)?;
-        from_value(value).map(Self)
+        let mut json = serde_json::Deserializer::from_str(text.get());
+        serde_path_to_error::deserialize(&mut json)
+            .map(Self)
+            .map_err(|e| match e.inner().classify() {
+                Category::Data => wrong_form(&e),
+                // Such as a number too big for any type, which shows only once it is read.
+                _ => not_json(),
+            })
     }
 }
 
@@ -40,30 +48,36 @@ fn refusal(e: JsonRejection) -> Error {
         e if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
             Error::PayloadTooLarge("The request is too large".into())
         }
-        _ => Error::BadRequest("The request isn't valid JSON".into()),
+        _ => not_json(),
     }
+}
+
+fn not_json() -> Error {
+    Error::BadRequest("The request isn't valid JSON".into())
 }
 
 /// Reads JSON that is already parsed, for an app that checks it first. A wrong value is
 /// a form error on its field, such as `lines[1].qty`.
 pub fn from_value<T: DeserializeOwned>(value: Value) -> Result<T> {
-    serde_path_to_error::deserialize(value).map_err(|e| {
-        let path = match e.path().to_string() {
-            path if path == "." => String::new(),
-            path => path,
-        };
-        // serde names a missing field in its message, and the path stops at its parent.
-        let text = e.inner().to_string();
-        let missing = text
-            .strip_prefix("missing field `")
-            .and_then(|rest| rest.split('`').next());
-        match missing {
-            Some(field) if path.is_empty() => FormErrors::single(field, "is required"),
-            Some(field) => FormErrors::single(&format!("{path}.{field}"), "is required"),
-            None if path.is_empty() => FormErrors::other_only("The request has the wrong form"),
-            None => FormErrors::single(&path, WRONG),
-        }
-    })
+    serde_path_to_error::deserialize(value).map_err(|e| wrong_form(&e))
+}
+
+fn wrong_form(e: &serde_path_to_error::Error<serde_json::Error>) -> Error {
+    let path = match e.path().to_string() {
+        path if path == "." => String::new(),
+        path => path,
+    };
+    // serde names a missing field in its message, and the path stops at its parent.
+    let text = e.inner().to_string();
+    let missing = text
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split('`').next());
+    match missing {
+        Some(field) if path.is_empty() => FormErrors::single(field, "is required"),
+        Some(field) => FormErrors::single(&format!("{path}.{field}"), "is required"),
+        None if path.is_empty() => FormErrors::other_only("The request has the wrong form"),
+        None => FormErrors::single(&path, WRONG),
+    }
 }
 
 /// [`Json`] whose value also passes its `validator` rules.
@@ -157,6 +171,8 @@ mod tests {
         lines: Vec<Line>,
     }
 
+    const JSON: Option<&str> = Some("application/json");
+
     async fn send(content_type: Option<&str>, body: &str) -> (StatusCode, Value) {
         let app = Router::new()
             .route("/", post(|Json(f): Json<Form>| async move { Json(f.age) }))
@@ -245,6 +261,37 @@ mod tests {
             let (got, answer) = send(content_type, body).await;
             assert_eq!(got.as_u16(), status, "{answer}");
             assert_eq!(answer["code"], code);
+        }
+    }
+
+    /// Building the whole of it as a `Value` first would keep the last one, and could take a
+    /// hundred times the body's size in memory for parts nobody reads.
+    #[tokio::test]
+    async fn the_body_is_read_straight_into_its_type() {
+        assert_eq!(
+            columns(r#"{"age":1,"age":2,"kind":"one"}"#).await,
+            json!({}),
+            "a repeated field is refused"
+        );
+        let deep = format!(r#"{{"x":{}{},"age":3}}"#, "[".repeat(90), "]".repeat(90));
+        assert_eq!(send(JSON, &deep).await, (StatusCode::OK, json!(3)));
+    }
+
+    /// Whatever isn't JSON is a 400, also where it only shows once its field is read.
+    #[tokio::test]
+    async fn broken_json_is_no_form_error() {
+        let nested = format!(r#"{{"age":1,"x":{}"#, "[".repeat(150));
+        for body in [
+            r#"{"age":1} hunter2"#,
+            r#"{"age":"hunter2","kind":"#,
+            r#"{"age":1e999}"#,
+            r#"{"age":1,"kind":"\ud800"}"#,
+            r#"{"age":1,"x":"\q"}"#,
+            &nested,
+        ] {
+            let (status, answer) = send(JSON, body).await;
+            assert_eq!(status.as_u16(), 400, "{body}: {answer}");
+            assert_eq!(answer["message"], "The request isn't valid JSON");
         }
     }
 
