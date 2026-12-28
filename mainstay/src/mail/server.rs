@@ -20,7 +20,7 @@ use crate::secret::Secret;
 const CONNECT: Duration = Duration::from_secs(10);
 
 /// How long the server may take to answer the goodbye, which no longer matters.
-const GOODBYE: Duration = Duration::from_secs(1);
+pub(super) const GOODBYE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]

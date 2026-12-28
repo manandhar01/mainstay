@@ -40,6 +40,10 @@ impl Failed {
         &self.own_words
     }
 
+    pub(super) fn safe(&self) -> &str {
+        &self.safe
+    }
+
     pub(super) fn making(error: &anyhow::Error) -> Self {
         Self {
             at: At::Message,

@@ -6,6 +6,8 @@
   A server that took the email and never answers the goodbye has still taken it. An error shows the
   numbers of the server's answer and what common ones mean, never what the server said: that can quote
   the receiver, and is in `Failed::own_words`.
+- `mail::Mailer` adds a second mail server for what the first doesn't take. A time limit around its `send`
+  has to be longer than `Limits::longest_send`.
 - `mainstay-test`: new feature `mail`, with a stand-in for a mail server that can refuse, stall or go away.
 
 ## 0.1.1 (2026-12-25)

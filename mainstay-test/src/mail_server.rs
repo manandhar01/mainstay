@@ -45,6 +45,8 @@ pub enum How {
     ClosesAfterContent,
     /// It takes the email, and never answers to the goodbye.
     SilentAtTheEnd,
+    /// It thinks before it takes the email, and never answers to the goodbye.
+    TakesLate(Duration),
     /// Encrypted, from the first byte or after `STARTTLS`, with a certificate that it made
     /// itself.
     SelfSigned {
@@ -259,6 +261,10 @@ impl Talk {
                             return self.say_nothing().await;
                         }
                         How::ClosesAfterContent => return,
+                        How::TakesLate(pause) => tokio::time::sleep(pause).await,
+                        _ => {}
+                    }
+                    match self.how {
                         How::RefusesContent(answer) => self.say(answer).await,
                         _ => {
                             let (from, to) = (from.clone(), to.clone());
@@ -269,7 +275,9 @@ impl Talk {
                     }
                 }
                 ("NOOP", _) => self.say("250 2.0.0 ok").await,
-                ("QUIT", How::SilentAtTheEnd) => return self.say_nothing().await,
+                ("QUIT", How::SilentAtTheEnd | How::TakesLate(_)) => {
+                    return self.say_nothing().await;
+                }
                 ("QUIT", _) => return self.say("221 2.0.0 bye").await,
                 _ => self.say("502 5.5.1 what?").await,
             }

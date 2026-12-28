@@ -1,10 +1,13 @@
 //! Sending through a stand-in for a mail server, over real connections.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use lettre::{Message, message::Mailbox};
 use mainstay::{
-    mail::{At, Encryption, Names, Server, Settings},
+    mail::{At, Encryption, Limits, Mailer, Names, Server, Settings, Via},
     secret::Secret,
 };
 use mainstay_test::mail_server::{How, MailServer, PASSWORD, USER};
@@ -244,4 +247,293 @@ async fn a_certificate_that_nobody_vouches_for_is_refused() {
         );
         assert_eq!((stand_in.connections(), stand_in.sign_ins()), (1, 0));
     }
+}
+
+// Two servers
+
+const SKIP_MAIN: Duration = Duration::from_millis(1500);
+
+async fn pair(main: How, backup: How) -> (MailServer, MailServer, Mailer) {
+    let (main, backup) = (
+        MailServer::start(main).await,
+        MailServer::start(backup).await,
+    );
+    let from = "App <app@mail.example.com>";
+    let second = at("127.0.0.1", backup.port, Encryption::None, from);
+    let mailer = Mailer::new(server(&main), Some(second)).with_limits(Limits {
+        first: SHORT,
+        second: SHORT,
+        check: SHORT,
+        skip_main: SKIP_MAIN,
+        ..Limits::default()
+    });
+    (main, backup, mailer)
+}
+
+const ME: &str = "me@example.com";
+
+#[test]
+fn the_limits_leave_time_for_both() {
+    let limits = Limits::default();
+    let seconds = [
+        limits.alone,
+        limits.first,
+        limits.second,
+        limits.check,
+        limits.skip_main,
+    ]
+    .map(|limit| limit.as_secs());
+    assert_eq!(seconds, [45, 20, 25, 40, 120]);
+    assert!(limits.longest_send() <= Duration::from_secs(47));
+}
+
+#[tokio::test]
+async fn the_backup_takes_what_the_main_server_does_not() {
+    let (main, backup, mailer) = pair(How::Works, How::Works).await;
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.emails().len(), backup.connections()), (1, 0));
+    main.is_now(How::RefusesReceiver("550 no"));
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.emails().len(), backup.emails().len()), (1, 1));
+    // With its own sender.
+    assert_eq!(backup.emails()[0].from, "app@mail.example.com");
+}
+
+#[tokio::test]
+async fn an_email_that_was_taken_does_not_go_out_through_the_other_too() {
+    let (main, backup, mailer) = pair(How::SilentAtTheEnd, How::Works).await;
+    let sent = timeout(PLENTY, mailer.send(Via::Either, to(ME))).await;
+    sent.unwrap().unwrap();
+    assert_eq!((main.emails().len(), backup.connections()), (1, 0));
+}
+
+#[tokio::test]
+async fn a_main_server_that_hangs_leaves_time_for_the_backup() {
+    let (_main, backup, mailer) = pair(How::Silent, How::Works).await;
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!(backup.emails().len(), 1);
+}
+
+#[tokio::test]
+async fn after_a_failure_the_backup_goes_first_for_a_while() {
+    let (main, backup, mailer) = pair(How::RefusesSignIn("535 no"), How::Works).await;
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.connections(), backup.emails().len()), (1, 2));
+    // The main server still gets what the backup doesn't take.
+    main.is_now(How::Works);
+    backup.is_now(How::RefusesContent("554 no"));
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.emails().len(), backup.emails().len()), (1, 2));
+    // It took one, so it goes first again.
+    backup.is_now(How::Works);
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.emails().len(), backup.emails().len()), (2, 2));
+    // And after a while without a word from it.
+    main.is_now(How::RefusesSignIn("535 no"));
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    main.is_now(How::Works);
+    tokio::time::sleep(SKIP_MAIN).await;
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.emails().len(), backup.emails().len()), (3, 3));
+}
+
+#[tokio::test]
+async fn both_refusals_are_kept_apart() {
+    let refusals = (
+        How::RefusesSignIn("535 5.7.8 marker-one"),
+        How::RefusesReceiver("550 5.1.1 marker-two"),
+    );
+    let (_main, _backup, mailer) = pair(refusals.0, refusals.1).await;
+    // The second time the backup goes first; the main server is named first all the same.
+    for _ in 0..2 {
+        let error = mailer.send(Via::Either, to(ME)).await.unwrap_err();
+        let safe = "the mail server answered 535 5.7.8 (wrong user name or password); the backup \
+                    too: the mail server answered 550 5.1.1 (no such address)";
+        assert_eq!(error.to_string(), safe);
+        assert!(!format!("{error:?}").contains("marker"), "{error:?}");
+        let words = error.own_words();
+        let (one, two) = words.split_once("; the backup too: ").unwrap();
+        assert!(one.contains("marker-one") && two.contains("marker-two"));
+        // As the app gets it, through anyhow.
+        let passed_on = anyhow::Error::from(error);
+        assert!(!format!("{passed_on:#} {passed_on:?}").contains("marker"));
+        let found = passed_on.downcast_ref::<mainstay::mail::Error>().unwrap();
+        assert_eq!(found.own_words(), words);
+    }
+}
+
+#[tokio::test]
+async fn an_email_that_cannot_be_made_marks_no_server() {
+    let (main, backup, mailer) = pair(How::Works, How::Works).await;
+    for receiver in ["marker@@example.com", "आशा@example.com"] {
+        let error = mailer.send(Via::Either, to(receiver)).await.unwrap_err();
+        assert!(!error.to_string().contains("example.com"), "{error}");
+    }
+    assert_eq!((main.begun(), backup.begun()), (0, 0));
+    assert_eq!(mailer.check().await.unwrap(), None);
+    mailer.send(Via::Either, to(ME)).await.unwrap();
+    assert_eq!((main.emails().len(), backup.emails().len()), (1, 0));
+}
+
+#[tokio::test]
+async fn one_server_by_name_is_the_only_one_asked() {
+    let (main, backup, mailer) = pair(How::RefusesSignIn("535 no"), How::Works).await;
+    assert!(mailer.has_backup());
+    mailer.send(Via::Main, to(ME)).await.unwrap_err();
+    assert_eq!((main.connections(), backup.connections()), (1, 0));
+    mailer.send(Via::Backup, to(ME)).await.unwrap();
+    assert_eq!((main.connections(), backup.connections()), (1, 1));
+}
+
+#[tokio::test]
+async fn two_at_once_while_the_main_server_fails_arrive_once_each() {
+    let (_main, backup, mailer) = pair(How::RefusesSignIn("535 no"), How::Works).await;
+    let (one, two) = tokio::join!(
+        mailer.send(Via::Either, to("one@example.com")),
+        mailer.send(Via::Either, to("two@example.com")),
+    );
+    one.and(two).unwrap();
+    let mut receivers: Vec<_> = backup.emails().into_iter().map(|e| e.to).collect();
+    receivers.sort();
+    assert_eq!(receivers, ["one@example.com", "two@example.com"]);
+}
+
+#[tokio::test]
+async fn the_check_names_the_one_that_fails() {
+    let (main, backup, mailer) = pair(How::Works, How::Works).await;
+    assert_eq!(mailer.check().await.unwrap(), None);
+    main.is_now(How::RefusesSignIn("525 5.7.13 marker"));
+    let main_says = "the mail server answered 525 5.7.13 (the account is disabled)";
+    assert_eq!(
+        mailer.check().await.unwrap().unwrap(),
+        format!("the main mail server fails, so emails go through the backup: {main_says}")
+    );
+    backup.is_now(How::Silent);
+    let error = mailer.check().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{main_says}; the backup too: no answer from the mail server")
+    );
+    main.is_now(How::Works);
+    assert_eq!(
+        mailer.check().await.unwrap().unwrap(),
+        "the backup mail server fails: no answer from the mail server"
+    );
+    assert_eq!((main.begun(), backup.begun()), (0, 0));
+}
+
+#[tokio::test]
+async fn the_check_says_when_a_server_signs_in_but_took_nothing() {
+    let refusal = How::RefusesReceiver("550 marker");
+    let (main, backup, mailer) = pair(refusal, refusal).await;
+    mailer.send(Via::Either, to(ME)).await.unwrap_err();
+    assert_eq!(
+        mailer.check().await.unwrap().unwrap(),
+        "the main mail server didn't take the last email; the backup mail server didn't take the \
+         last email"
+    );
+    main.is_now(How::Works);
+    backup.is_now(How::Works);
+    mailer.send(Via::Main, to(ME)).await.unwrap();
+    mailer.send(Via::Backup, to(ME)).await.unwrap();
+    assert_eq!(mailer.check().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn without_a_backup_the_main_server_is_all_there_is() {
+    let stand_in = MailServer::start(How::RefusesReceiver("550 marker")).await;
+    let mailer = Mailer::new(server(&stand_in), None);
+    assert!(!mailer.has_backup());
+    let error = mailer.send(Via::Either, to(ME)).await.unwrap_err();
+    assert_eq!(error.to_string(), "the mail server answered 550");
+    assert!(error.own_words().contains("marker"));
+    // Whether one refusal says something about the server is for the app to judge.
+    assert_eq!(mailer.check().await.unwrap(), None);
+    let error = mailer.send(Via::Backup, to(ME)).await.unwrap_err();
+    assert_eq!(error.to_string(), "there is no backup mail server");
+    stand_in.is_now(How::RefusesSignIn("535 marker"));
+    let error = mailer.check().await.unwrap_err();
+    assert!(!error.to_string().contains("backup"), "{error}");
+}
+
+/// What a time limit around it has to allow for.
+#[tokio::test]
+async fn no_send_takes_longer_than_the_longest() {
+    const MARGIN: Duration = Duration::from_millis(300);
+    let limits = Limits {
+        alone: SHORT,
+        first: SHORT,
+        second: SHORT,
+        ..Limits::default()
+    };
+    let late = How::TakesLate(Duration::from_millis(350));
+    // In both orders: after the first failure the backup goes first.
+    for (main, backup, taken) in [
+        (How::Silent, How::Silent, [0, 0]),
+        (How::Silent, late, [0, 1]),
+        (late, How::Silent, [1, 0]),
+    ] {
+        let (main, backup, mailer) = pair(main, backup).await;
+        let mailer = mailer.with_limits(limits);
+        if taken == [1, 0] {
+            let how = How::RefusesSignIn("535 no");
+            main.is_now(how);
+            mailer.send(Via::Either, to(ME)).await.unwrap_err();
+            main.is_now(late);
+        }
+        let started = Instant::now();
+        let sent = mailer.send(Via::Either, to(ME)).await;
+        let took = started.elapsed();
+        assert_eq!(sent.is_ok(), taken != [0, 0]);
+        assert_eq!([main.emails().len(), backup.emails().len()], taken);
+        assert!(took >= SHORT * 3 / 2, "both were asked: {took:?}");
+        assert!(took < limits.longest_send() + MARGIN, "{took:?}");
+        // The last one uses all of it but what the server left of its limit.
+        if taken != [0, 0] {
+            assert!(took > limits.longest_send() - SHORT, "{took:?}");
+        }
+    }
+}
+
+/// What is logged on this thread while `work` runs.
+async fn logged(work: impl Future<Output = ()>) -> String {
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(text);
+            Ok(text.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let logging = tracing::subscriber::set_default(subscriber);
+    work.await;
+    drop(logging);
+    let text = log.0.lock().unwrap().clone();
+    String::from_utf8(text).unwrap()
+}
+
+#[tokio::test]
+async fn the_log_says_why_the_backup_was_needed_in_safe_words() {
+    let refusal = How::RefusesReceiver("550 5.1.1 <me@example.com> marker");
+    let (_main, backup, mailer) = pair(refusal, How::Works).await;
+    let log = logged(async { mailer.send(Via::Either, to(ME)).await.unwrap() }).await;
+    assert_eq!(backup.emails().len(), 1);
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(log.contains("WARN") && log.contains("the backup took the email"));
+    assert!(log.contains("550 5.1.1 (no such address)"), "{log}");
+    assert!(
+        !log.contains("marker") && !log.contains("example.com"),
+        "{log}"
+    );
 }
