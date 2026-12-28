@@ -4,10 +4,30 @@ use lettre::transport::smtp;
 
 use super::Names;
 
-const NO_ANSWER: &str = "no answer from the mail server";
+/// What went wrong while a server was talked to.
+#[derive(Debug)]
+pub(super) enum Problem {
+    /// Not in time.
+    NoAnswer,
+    NoEncryption,
+    NoSignIn,
+    /// It has no way to take an address, or a text, that isn't ASCII.
+    Address,
+    Content,
+    /// A good answer, but not to what was said.
+    OutOfStep(u16),
+    Smtp(smtp::Error),
+}
+
+impl From<smtp::Error> for Problem {
+    fn from(error: smtp::Error) -> Self {
+        Self::Smtp(error)
+    }
+}
 
 /// How far it came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum At {
     /// The email couldn't be made, or not in a way this server can take. Says nothing about
     /// whether the server works.
@@ -52,39 +72,57 @@ impl Failed {
         }
     }
 
-    /// `None`: it took too long.
-    pub(super) fn signing_in(error: Option<&smtp::Error>, names: &Names) -> Self {
-        Self::new(At::SignIn, error, |error| {
-            if error.is_client() {
-                return format!(
-                    "the mail server doesn't offer the encryption in {}, or no way to sign in",
-                    names.encryption
-                );
-            }
-            unreachable(error, names)
+    pub(super) fn signing_in(problem: &Problem, names: &Names) -> Self {
+        Self::new(At::SignIn, problem, names.encryption, |e| {
+            unreachable(e, names)
         })
     }
 
-    /// `None`: it took too long.
-    pub(super) fn sending(error: Option<&smtp::Error>) -> Self {
-        // Its own refusal, before it asked the server.
-        if let Some(error) = error.filter(|e| e.is_client()) {
-            return Self {
-                at: At::Message,
-                safe: "the mail server takes only addresses in plain letters (ASCII)".into(),
-                own_words: error.to_string(),
-            };
-        }
-        Self::new(At::Email, error, |_| "the mail server went away".into())
+    pub(super) fn sending(problem: &Problem) -> Self {
+        // Before the server was asked.
+        let at = match problem {
+            Problem::Address | Problem::Content => At::Message,
+            _ => At::Email,
+        };
+        Self::new(at, problem, "", |_| "the mail server went away".into())
     }
 
-    fn new(at: At, error: Option<&smtp::Error>, other: impl Fn(&smtp::Error) -> String) -> Self {
-        let Some(error) = error else {
-            return Self {
-                at,
-                safe: NO_ANSWER.into(),
-                own_words: NO_ANSWER.into(),
-            };
+    fn new(
+        at: At,
+        problem: &Problem,
+        encryption: &str,
+        other: impl Fn(&smtp::Error) -> String,
+    ) -> Self {
+        let ours = |safe: &str| Self {
+            at,
+            safe: safe.into(),
+            own_words: safe.into(),
+        };
+        let error = match problem {
+            Problem::NoAnswer => return ours("no answer from the mail server"),
+            Problem::NoEncryption => {
+                return ours(&format!(
+                    "the mail server doesn't offer the encryption in {encryption}"
+                ));
+            }
+            Problem::NoSignIn => {
+                return ours("the mail server offers no way to sign in that we know");
+            }
+            Problem::Address => {
+                return ours("the mail server takes only addresses in plain letters (ASCII)");
+            }
+            Problem::Content => {
+                return ours(
+                    "the mail server takes only emails in plain letters (ASCII), and this one \
+                     isn't encoded so",
+                );
+            }
+            Problem::OutOfStep(code) => {
+                return ours(&format!(
+                    "the mail server answered {code}, which doesn't fit what it was told"
+                ));
+            }
+            Problem::Smtp(error) => error,
         };
         let safe = if let Some(code) = error.status() {
             // The cause of such an error is what the server said.
@@ -133,6 +171,11 @@ fn unreachable(error: &smtp::Error, names: &Names) -> String {
         );
     }
     match cause {
+        // The standard library has no kind for it, only this text.
+        Some(e) if e.to_string().starts_with("failed to lookup address") => format!(
+            "the mail server can't be reached: the name in {} can't be looked up",
+            names.host
+        ),
         Some(e) => format!("the mail server can't be reached: {}", e.kind()),
         None => "the mail server can't be reached: tls, or no such address".into(),
     }

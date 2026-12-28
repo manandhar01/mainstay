@@ -1,19 +1,21 @@
-use std::{net::IpAddr, time::Duration};
+use std::{fmt, net::IpAddr, time::Duration};
 
 use lettre::{
     Message,
+    address::Envelope,
     message::Mailbox,
     transport::smtp::{
-        self,
         authentication::{Credentials, Mechanism},
         client::{AsyncSmtpConnection, TlsParameters},
-        extension::ClientId,
+        commands::{Data, Mail, Rcpt},
+        extension::{ClientId, Extension, MailBodyParameter, MailParameter},
+        response::{Response, Severity},
     },
 };
 use serde::Deserialize;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
-use super::Failed;
+use super::{Failed, failed::Problem};
 use crate::secret::Secret;
 
 /// How long one address of the server may take to answer at all, before the next is tried.
@@ -47,7 +49,7 @@ pub struct Names {
 }
 
 /// One mail server's settings. An empty text is as good as none.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Settings<'a> {
     pub host: Option<&'a str>,
     pub port: u16,
@@ -59,8 +61,19 @@ pub struct Settings<'a> {
     pub names: Names,
 }
 
+/// Without the host, the user and the sender: an app may print its settings to its log.
+impl fmt::Debug for Settings<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = f.debug_struct("Settings");
+        shown.field("port", &self.port);
+        shown.field("encryption", &self.encryption);
+        shown.field("names", &self.names).finish_non_exhaustive()
+    }
+}
+
 /// It names the setting and never shows its value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SettingsError {
     #[error("{0} must be only the name of the mail server, such as smtp.example.com")]
     Host(&'static str),
@@ -150,9 +163,9 @@ impl Server {
     /// Sends the email that `message` makes for this server's sender.
     ///
     /// `Ok` means that the server took it, in the time of `limit`. An error means that it
-    /// probably didn't leave: a server that took it, but answers too late or never, can't
-    /// be told from one that didn't. The goodbye comes after `limit`, takes a second at
-    /// most, and changes nothing. So a time limit around this one has to be longer.
+    /// probably didn't leave: a server that took it, but answers too late, never, or in a
+    /// way that can't be read, can't be told from one that didn't. After an email that was
+    /// taken the goodbye comes after `limit`, takes a second at most, and changes nothing. So a time limit around this one has to be longer.
     pub async fn send<F>(&self, limit: Duration, message: F) -> Result<(), Failed>
     where
         F: Fn(&Mailbox) -> anyhow::Result<Message> + Send + Sync,
@@ -161,17 +174,20 @@ impl Server {
         let message = message(&self.from).map_err(|e| Failed::making(&e))?;
         let content = message.formatted();
         let mut conn = self.open(end).await?;
-        in_time(end, conn.send(message.envelope(), &content))
-            .await
-            .map_err(|e| Failed::sending(e.as_ref()))?;
-        say_goodbye(conn).await;
-        Ok(())
+        let sent = in_time(end, hand_over(&mut conn, message.envelope(), &content)).await;
+        match &sent {
+            // Out of step, or too slow for a goodbye: dropping it is enough.
+            Err(Problem::NoAnswer | Problem::OutOfStep(_)) => {}
+            Err(_) => say_goodbye(conn, end.min(Instant::now() + GOODBYE)).await,
+            Ok(()) => say_goodbye(conn, Instant::now() + GOODBYE).await,
+        }
+        sent.map_err(|problem| Failed::sending(&problem))
     }
 
     /// Signs in and sends nothing. As with [`Server::send`], the goodbye comes after `limit`.
     pub async fn check(&self, limit: Duration) -> Result<(), Failed> {
         let conn = self.open(Instant::now() + limit).await?;
-        say_goodbye(conn).await;
+        say_goodbye(conn, Instant::now() + GOODBYE).await;
         Ok(())
     }
 
@@ -179,12 +195,12 @@ impl Server {
     async fn open(&self, end: Instant) -> Result<AsyncSmtpConnection, Failed> {
         in_time(end, self.connect())
             .await
-            .map_err(|e| Failed::signing_in(e.as_ref(), &self.names))
+            .map_err(|e| Failed::signing_in(&e, &self.names))
     }
 
     /// Not with lettre's own transport: that waits without end for the answer to the
     /// goodbye, also after the server took the email.
-    async fn connect(&self) -> Result<AsyncSmtpConnection, smtp::Error> {
+    async fn connect(&self) -> Result<AsyncSmtpConnection, Problem> {
         let hello = ClientId::default();
         let at_once = (self.encryption == Encryption::Tls).then(|| self.tls.clone());
         let server = (self.host.as_str(), self.port);
@@ -192,34 +208,86 @@ impl Server {
             AsyncSmtpConnection::connect_tokio1(server, Some(CONNECT), &hello, at_once, None)
                 .await?;
         if self.encryption == Encryption::Starttls {
-            // An error if the server doesn't offer it: nothing goes out unencrypted.
+            // Nothing goes out unencrypted.
+            if !conn.can_starttls() {
+                return Err(Problem::NoEncryption);
+            }
             conn.starttls(self.tls.clone(), &hello).await?;
         }
         if let Some(credentials) = &self.credentials {
             let ways = [Mechanism::Plain, Mechanism::Login];
+            if conn.server_info().get_auth_mechanism(&ways).is_none() {
+                return Err(Problem::NoSignIn);
+            }
             conn.auth(&ways, credentials).await?;
         }
         Ok(conn)
     }
 }
 
-async fn say_goodbye(mut conn: AsyncSmtpConnection) {
-    let _ = timeout(GOODBYE, conn.abort()).await;
+/// Gives the server the email; `Ok` if it took it.
+///
+/// lettre's own `send` does the same, but after a refusal it says goodbye and waits for the
+/// answer, before it tells of the refusal: a server that never answers would hide it.
+async fn hand_over(
+    conn: &mut AsyncSmtpConnection,
+    envelope: &Envelope,
+    content: &[u8],
+) -> Result<(), Problem> {
+    let offers = |feature| conn.server_info().supports_feature(feature);
+    let mut options = Vec::new();
+    let mut addresses = envelope.from().into_iter().chain(envelope.to());
+    if !addresses.all(|address| AsRef::<str>::as_ref(address).is_ascii()) {
+        if !offers(Extension::SmtpUtfEight) {
+            return Err(Problem::Address);
+        }
+        options.push(MailParameter::SmtpUtfEight);
+    }
+    if !content.is_ascii() {
+        if !offers(Extension::EightBitMime) {
+            return Err(Problem::Content);
+        }
+        options.push(MailParameter::Body(MailBodyParameter::EightBitMime));
+    }
+    let from = envelope.from().cloned();
+    conn.command(Mail::new(from, options)).await?;
+    for to in envelope.to() {
+        conn.command(Rcpt::new(to.clone(), Vec::new())).await?;
+    }
+    let go_on = conn.command(Data).await?;
+    expect(&go_on, Severity::PositiveIntermediate)?;
+    let taken = conn.message(content).await?;
+    expect(&taken, Severity::PositiveCompletion)
 }
 
-/// The error is `None` if it took too long.
+/// A good answer of another kind belongs to something else that was said: going on could
+/// count an email as taken that wasn't.
+fn expect(answer: &Response, severity: Severity) -> Result<(), Problem> {
+    if answer.code().severity == severity {
+        Ok(())
+    } else {
+        Err(Problem::OutOfStep(answer.code().into()))
+    }
+}
+
+async fn say_goodbye(mut conn: AsyncSmtpConnection, end: Instant) {
+    let _ = timeout_at(end, conn.abort()).await;
+}
+
 async fn in_time<T>(
     end: Instant,
-    work: impl Future<Output = Result<T, smtp::Error>>,
-) -> Result<T, Option<smtp::Error>> {
-    match timeout_at(end, work).await {
-        Ok(done) => done.map_err(Some),
-        Err(_) => Err(None),
-    }
+    work: impl Future<Output = Result<T, Problem>>,
+) -> Result<T, Problem> {
+    timeout_at(end, work)
+        .await
+        .unwrap_or(Err(Problem::NoAnswer))
 }
 
 #[cfg(test)]
 mod tests {
+    use lettre::transport::smtp::client::Certificate;
+    use mainstay_test::mail_server::{How, MailServer, PASSWORD, USER};
+
     use super::*;
 
     const NAMES: Names = Names {
@@ -313,6 +381,50 @@ mod tests {
         };
         let server = Server::new(&without_sign_in).unwrap().unwrap();
         assert!(server.credentials.is_none());
+    }
+
+    /// An app may print it whole.
+    #[test]
+    fn settings_do_not_show_who_we_are() {
+        let password = Secret::new("marker");
+        let settings = Settings {
+            host: Some("marker"),
+            from: Some("marker"),
+            ..settings(&password)
+        };
+        let shown = format!("{settings:?}");
+        assert!(shown.contains("SECOND_HOST") && shown.contains("587"));
+        assert!(!shown.contains("marker"), "{shown}");
+    }
+
+    /// All the way with a certificate that is trusted, as only a test can have it.
+    #[tokio::test]
+    async fn an_email_arrives_encrypted() {
+        let certificate = include_bytes!("../../../mainstay-test/data/stand_in.cert.pem");
+        for (starttls, encryption) in [(true, Encryption::Starttls), (false, Encryption::Tls)] {
+            let stand_in = MailServer::start(How::SelfSigned { starttls }).await;
+            let password = Secret::new(PASSWORD);
+            let mut server = Server::new(&Settings {
+                host: Some("127.0.0.1"),
+                port: stand_in.port,
+                encryption,
+                user: Some(USER),
+                ..settings(&password)
+            })
+            .unwrap()
+            .unwrap();
+            server.tls = TlsParameters::builder("127.0.0.1".into())
+                .add_root_certificate(Certificate::from_pem(certificate).unwrap())
+                .build()
+                .unwrap();
+            let sent = server.send(Duration::from_secs(5), |from| {
+                let message = Message::builder().from(from.clone());
+                Ok(message.to("me@example.com".parse()?).body(String::new())?)
+            });
+            sent.await.unwrap();
+            let seen = (stand_in.sign_ins(), stand_in.emails().len());
+            assert_eq!(seen, (1, 1), "{encryption:?}");
+        }
     }
 
     #[test]

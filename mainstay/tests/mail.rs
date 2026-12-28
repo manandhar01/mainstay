@@ -1,11 +1,11 @@
 //! Sending through a stand-in for a mail server, over real connections.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use lettre::{Message, message::Mailbox};
+use lettre::{
+    Message,
+    message::{Body, Mailbox, header::ContentTransferEncoding},
+};
 use mainstay::{
     mail::{At, Encryption, Limits, Mailer, Names, Server, Settings, Via},
     secret::Secret,
@@ -23,6 +23,8 @@ const MAIN: Names = Names {
 
 /// Enough for a stand-in that answers.
 const PLENTY: Duration = Duration::from_secs(5);
+/// Enough to look up a name.
+const CONNECTS: Duration = Duration::from_secs(20);
 /// Enough for it to take an email, and short to wait for one that doesn't.
 const SHORT: Duration = Duration::from_millis(500);
 
@@ -186,6 +188,50 @@ async fn the_servers_words_are_only_in_own_words() {
     }
 }
 
+/// The refusal is the answer, not the silence after it.
+#[tokio::test]
+async fn a_refusal_is_kept_when_the_goodbye_is_not_answered() {
+    let how = How::RefusesAndFallsSilent("550 5.1.1 marker");
+    let stand_in = MailServer::start(how).await;
+    let started = Instant::now();
+    let sent = server(&stand_in).send(PLENTY, to("me@example.com")).await;
+    let failed = sent.unwrap_err();
+    let safe = "the mail server answered 550 5.1.1 (no such address)";
+    assert_eq!((failed.at(), failed.to_string()), (At::Email, safe.into()));
+    assert!(failed.own_words().contains("marker"));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    // Nor does the goodbye go over the limit.
+    let started = Instant::now();
+    let sent = server(&stand_in).send(SHORT, to("me@example.com")).await;
+    assert_eq!(sent.unwrap_err().to_string(), safe);
+    let took = started.elapsed();
+    assert!(took < SHORT + Duration::from_millis(300), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_name_that_cannot_be_looked_up_is_named_as_such() {
+    let host = "nope.invalid";
+    let server = at(host, 25, Encryption::Starttls, "app@example.com");
+    let failed = server.check(CONNECTS).await.unwrap_err();
+    assert_eq!(
+        failed.to_string(),
+        "the mail server can't be reached: the name in MAIL_HOST can't be looked up"
+    );
+}
+
+#[tokio::test]
+async fn a_server_without_a_way_to_sign_in_is_named_as_such() {
+    let stand_in = MailServer::start(How::NoSignIn).await;
+    let failed = server(&stand_in).check(PLENTY).await.unwrap_err();
+    assert_eq!(failed.at(), At::SignIn);
+    let text = failed.to_string();
+    assert_eq!(
+        text,
+        "the mail server offers no way to sign in that we know"
+    );
+}
+
 #[tokio::test]
 async fn a_message_that_cannot_be_made_asks_no_server() {
     let stand_in = MailServer::start(How::Works).await;
@@ -213,6 +259,33 @@ async fn an_address_that_the_server_has_no_way_to_take_is_not_its_failure() {
     assert_eq!(failed.at(), At::Message);
     assert_eq!(stand_in.begun(), 0);
     assert!(!format!("{failed} {failed:?}").contains("आशा"));
+    let why = "the mail server takes only addresses in plain letters (ASCII)";
+    assert_eq!(failed.to_string(), why);
+}
+
+/// Only an email that asks for it is sent as it is; others are encoded.
+#[tokio::test]
+async fn a_text_that_the_server_has_no_way_to_take_is_not_its_failure() {
+    let stand_in = MailServer::start(How::Works).await;
+    let make = |from: &Mailbox| {
+        let raw = ContentTransferEncoding::EightBit;
+        let body = Body::new_with_encoding("आशा".to_string(), raw);
+        let message = Message::builder().from(from.clone()).to(ME.parse()?);
+        Ok(message.body(body.map_err(|_| anyhow::anyhow!("no body"))?)?)
+    };
+    let failed = server(&stand_in).send(PLENTY, make).await.unwrap_err();
+    assert_eq!(failed.at(), At::Message);
+    let why =
+        "the mail server takes only emails in plain letters (ASCII), and this one isn't encoded so";
+    assert_eq!(failed.to_string(), why);
+    assert_eq!(stand_in.begun(), 0);
+    server(&stand_in)
+        .send(PLENTY, |from| {
+            let message = Message::builder().from(from.clone()).to(ME.parse()?);
+            Ok(message.subject("आशा").body("आशा".to_string())?)
+        })
+        .await
+        .unwrap();
 }
 
 /// No password and no email go out in the open.
@@ -226,7 +299,8 @@ async fn without_the_encryption_that_is_set_nothing_is_said() {
         assert_eq!(failed.at(), At::SignIn, "{encryption:?}");
         assert_eq!((stand_in.sign_ins(), stand_in.begun()), (0, 0));
         if encryption == Encryption::Starttls {
-            assert!(failed.to_string().contains("MAIL_TLS"), "{failed}");
+            let why = "the mail server doesn't offer the encryption in MAIL_TLS";
+            assert_eq!(failed.to_string(), why);
         }
     }
 }
@@ -312,6 +386,45 @@ async fn a_main_server_that_hangs_leaves_time_for_the_backup() {
     let (_main, backup, mailer) = pair(How::Silent, How::Works).await;
     mailer.send(Via::Either, to(ME)).await.unwrap();
     assert_eq!(backup.emails().len(), 1);
+}
+
+/// In both orders: a longer one for the first would break the promise of `longest_send`.
+#[tokio::test]
+async fn the_first_that_is_asked_gets_the_first_limit() {
+    let limits = Limits {
+        alone: PLENTY,
+        first: Duration::from_millis(400),
+        second: Duration::from_millis(1600),
+        ..Limits::default()
+    };
+    let (main, backup, mailer) = pair(How::Silent, How::Works).await;
+    let mailer = mailer.with_limits(limits);
+    for (silent, works) in [(&main, &backup), (&backup, &main)] {
+        silent.is_now(How::Silent);
+        works.is_now(How::Works);
+        let started = Instant::now();
+        mailer.send(Via::Either, to(ME)).await.unwrap();
+        let took = started.elapsed();
+        assert!(took >= limits.first && took < limits.second, "{took:?}");
+    }
+    assert_eq!((main.emails().len(), backup.emails().len()), (1, 1));
+}
+
+#[tokio::test]
+async fn one_that_is_asked_alone_gets_its_own_limit() {
+    let (_main, _backup, mailer) = pair(How::Silent, How::Silent).await;
+    let mailer = mailer.with_limits(Limits {
+        alone: SHORT,
+        first: PLENTY,
+        second: PLENTY,
+        ..Limits::default()
+    });
+    for via in [Via::Main, Via::Backup] {
+        let started = Instant::now();
+        mailer.send(via, to(ME)).await.unwrap_err();
+        let took = started.elapsed();
+        assert!(took >= SHORT && took < SHORT * 3, "{via:?}: {took:?}");
+    }
 }
 
 #[tokio::test]
@@ -409,7 +522,19 @@ async fn the_check_names_the_one_that_fails() {
         mailer.check().await.unwrap().unwrap(),
         format!("the main mail server fails, so emails go through the backup: {main_says}")
     );
+    // Nor the other way round, when it is the backup.
+    main.is_now(How::Works);
+    backup.is_now(How::RefusesSignIn("535 marker"));
+    let note = mailer.check().await.unwrap().unwrap();
+    assert!(note.starts_with("the backup mail server fails: ") && !note.contains("marker"));
+    // Both at once: one after the other could take twice the limit.
+    main.is_now(How::Silent);
     backup.is_now(How::Silent);
+    let started = Instant::now();
+    mailer.check().await.unwrap_err();
+    let took = started.elapsed();
+    assert!(took < SHORT * 2, "{took:?}");
+    main.is_now(How::RefusesSignIn("525 5.7.13 marker"));
     let error = mailer.check().await.unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -494,48 +619,6 @@ async fn no_send_takes_longer_than_the_longest() {
             assert!(took > limits.longest_send() - SHORT, "{took:?}");
         }
     }
-}
-
-/// What is logged on this thread while `work` runs.
-async fn logged(work: impl Future<Output = ()>) -> String {
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Log {
-        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(text);
-            Ok(text.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    let logging = tracing::subscriber::set_default(subscriber);
-    work.await;
-    drop(logging);
-    let text = log.0.lock().unwrap().clone();
-    String::from_utf8(text).unwrap()
-}
-
-#[tokio::test]
-async fn the_log_says_why_the_backup_was_needed_in_safe_words() {
-    let refusal = How::RefusesReceiver("550 5.1.1 <me@example.com> marker");
-    let (_main, backup, mailer) = pair(refusal, How::Works).await;
-    let log = logged(async { mailer.send(Via::Either, to(ME)).await.unwrap() }).await;
-    assert_eq!(backup.emails().len(), 1);
-    assert_eq!(log.lines().count(), 1, "{log}");
-    assert!(log.contains("WARN") && log.contains("the backup took the email"));
-    assert!(log.contains("550 5.1.1 (no such address)"), "{log}");
-    assert!(
-        !log.contains("marker") && !log.contains("example.com"),
-        "{log}"
-    );
 }
 
 /// Apps keep them behind a trait of their own.

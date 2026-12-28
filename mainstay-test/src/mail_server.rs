@@ -28,13 +28,18 @@ pub const PASSWORD: &str = "stand-in-password";
 /// How it treats whoever connects. A refusal is the whole answer, such as
 /// `550 5.1.1 no such user`; put `\r\n` between its lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum How {
     Works,
     /// It thinks before each answer.
     Slow(Duration),
     /// It takes the connection and never says a word.
     Silent,
+    /// It offers no way to sign in.
+    NoSignIn,
     RefusesSignIn(&'static str),
+    /// It refuses the receiver, and never answers to the goodbye.
+    RefusesAndFallsSilent(&'static str),
     RefusesReceiver(&'static str),
     RefusesContent(&'static str),
     /// It never answers to the content of an email, though it may have taken it.
@@ -96,10 +101,10 @@ impl MailServer {
                 tokio::spawn(async move {
                     if let How::SelfSigned { starttls } = how {
                         if let Ok(stream) = encrypted(stream, starttls).await {
-                            Talk::new(stream, how, seen).run().await;
+                            Talk::new(stream, how, seen).run(starttls).await;
                         }
                     } else {
-                        Talk::new(stream, how, seen).run().await;
+                        Talk::new(stream, how, seen).run(false).await;
                     }
                 });
             }
@@ -219,15 +224,18 @@ impl Talk {
         }
     }
 
-    async fn run(mut self) {
+    async fn run(mut self, was_greeted: bool) {
         if self.how == How::Silent {
             return self.say_nothing().await;
         }
-        self.say("220 stand-in").await;
+        if !was_greeted {
+            self.say("220 stand-in").await;
+        }
         let (mut from, mut to) = (String::new(), String::new());
         while let Some(line) = self.line().await {
             let (command, rest) = line.split_once(' ').unwrap_or((&line, ""));
             match (command, self.how) {
+                ("EHLO", How::NoSignIn) => self.say("250 stand-in").await,
                 ("EHLO", _) => self.say("250-stand-in\r\n250 AUTH PLAIN LOGIN").await,
                 ("AUTH", How::RefusesSignIn(answer)) => self.say(answer).await,
                 ("AUTH", _) => {
@@ -244,7 +252,9 @@ impl Talk {
                     from = address(rest);
                     self.say("250 2.1.0 ok").await;
                 }
-                ("RCPT", How::RefusesReceiver(answer)) => self.say(answer).await,
+                ("RCPT", How::RefusesReceiver(answer) | How::RefusesAndFallsSilent(answer)) => {
+                    self.say(answer).await;
+                }
                 ("RCPT", _) => {
                     to = address(rest);
                     self.say("250 2.1.5 ok").await;
@@ -275,7 +285,10 @@ impl Talk {
                     }
                 }
                 ("NOOP", _) => self.say("250 2.0.0 ok").await,
-                ("QUIT", How::SilentAtTheEnd | How::TakesLate(_)) => {
+                (
+                    "QUIT",
+                    How::SilentAtTheEnd | How::TakesLate(_) | How::RefusesAndFallsSilent(_),
+                ) => {
                     return self.say_nothing().await;
                 }
                 ("QUIT", _) => return self.say("221 2.0.0 bye").await,

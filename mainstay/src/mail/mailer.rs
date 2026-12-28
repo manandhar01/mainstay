@@ -10,6 +10,7 @@ use super::{At, Failed, Server, server::GOODBYE};
 
 /// Which server an email may go through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Via {
     /// The main one, and the backup if that doesn't take it.
     Either,
@@ -187,6 +188,7 @@ impl Mailer {
                 return Ok(());
             };
             let Err(main) = main.send(second, &message).await else {
+                tracing::warn!(error = %backup, "the backup mail server didn't take an email, so it went through the main one");
                 return Ok(());
             };
             (main, backup)
@@ -195,7 +197,7 @@ impl Mailer {
                 return Ok(());
             };
             let Err(backup) = backup.send(second, &message).await else {
-                tracing::warn!(error = %main, "the main mail server failed; the backup took the email");
+                tracing::warn!(error = %main, "the main mail server didn't take an email, so it went through the backup one");
                 return Ok(());
             };
             (main, backup)

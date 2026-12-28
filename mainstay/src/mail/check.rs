@@ -6,7 +6,7 @@
 //! isn't all: a server can let us in and take nothing, which only the app's own queue of
 //! emails can tell.
 
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 /// Between checks.
 pub const EVERY: Duration = Duration::from_secs(600);
@@ -55,11 +55,12 @@ pub struct Checked {
 }
 
 /// What one check found. `result` is what signing in said: a note if something is wrong all
-/// the same, or why it failed, in words safe for a log. `signed_in` is whether the last one
+/// the same, or why it failed: a [`mail::Error`](super::Error) as it is, whose words are safe for a
+/// log. `signed_in` is whether the last one
 /// worked, `None` at the start; this keeps it.
 pub async fn once(
     signed_in: &mut Option<bool>,
-    result: Result<Option<String>, String>,
+    result: Result<Option<String>, impl fmt::Display>,
     queue: &impl Queue,
 ) -> Checked {
     let was_in = signed_in.replace(result.is_ok()) == Some(true);
@@ -68,7 +69,7 @@ pub async fn once(
         Ok(Some(what)) => Status::But(what),
         Err(why) => {
             return Checked {
-                status: Status::Fails(why),
+                status: Status::Fails(why.to_string()),
                 queue_error: None,
             };
         }
