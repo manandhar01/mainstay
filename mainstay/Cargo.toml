@@ -45,6 +45,7 @@ utoipa = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+thiserror.workspace = true
 tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
 mainstay-test = { path = "../mainstay-test", features = ["mail"] }
 sqlx = { workspace = true, features = ["macros", "migrate"] }
@@ -60,6 +61,10 @@ serde_json.workspace = true
 [[example]]
 name = "app"
 required-features = ["db", "password", "server"]
+
+[[test]]
+name = "cause"
+required-features = ["db", "server"]
 
 [[test]]
 name = "health"

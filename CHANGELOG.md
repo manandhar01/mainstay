@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+This becomes 0.2.0: an answer changes, and so does what the log says.
+
+**No private data in the log**
+
+- `Error` and `Workers` no longer log an error's own text, which can quote a value. New module `cause`
+  tells an error by what can't hold one: the app's own fixed context, then Postgres's SQLSTATE code with
+  the names of the table, column and constraint, or the kind of error. `Error` prints the same with `{}`
+  and `{:?}`.
+- A text built at run time, `format!("…")` or `anyhow!("… {x}")`, is left out, and the log says so.
+  `cause::Safe` marks one that may be logged, as a context or as the error itself.
+
+**A database that can't be reached is a 503**, with the code `DATABASE_UNAVAILABLE`, instead of a 500.
+`cause::database_unreachable` says what counts. Any other failed query is still a 500. Both are logged as
+errors, the 503 as "the database can't be reached".
+
+**New handlers** `error::no_such_address` (404) and `error::wrong_method` (405, with `Allow`) give the usual
+JSON body. Nothing changes for an app that doesn't add them.
+
+`Error` is now `#[non_exhaustive]`. No other answer changes, and neither do the `openapi` schemas.
+
+What an app must do:
+
+- Log errors with `cause::of` or `cause::of_database` in its own lines too, instead of `%e`, `{e:#}` or
+  `{e:?}`: updating changes only what this crate logs. Keep texts that can't hold private data, such as
+  those about public data it downloads: mark them `Safe`, or go on logging them as they are.
+- Look for errors made with `format!` or `anyhow!("… {x}")` that reach `Error::Internal` or a worker. Give
+  them a fixed `.context("…")`, or mark them `Safe` if no part comes from a person.
+- If it recognises a save sent again, not treat a 503 as "not saved": the connection can be lost after
+  Postgres saved. Check too that a save cut off by a lost database can be sent again afterwards.
+- Check what its clients do with a 503, and anything that searches the log for the old texts.
+- Add a last arm, `_ =>`, where it matches every variant of `Error`.
+
 ## 0.1.3 (2026-12-28)
 
 - `mail::Error` tells its two parts: `main()` and `backup()` are each server's `Failed`, if it was

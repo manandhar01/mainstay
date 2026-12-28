@@ -1,6 +1,6 @@
 //! One error type for handlers, and the JSON a client gets for it.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, fmt, time::Duration};
 
 use axum::{
     Json,
@@ -9,13 +9,17 @@ use axum::{
 };
 use serde::Serialize;
 
-use crate::limit::TooMany;
+use crate::{cause, limit::TooMany};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// What a handler can fail with. An app uses it as its own:
 /// `pub use mainstay::error::{Error as AppError, Result as AppResult};`
-#[derive(Debug, thiserror::Error)]
+///
+/// Printing one is safe for a log as far as [`cause`] goes: a database or internal error prints
+/// no value, also with `{:?}`. The other texts are the app's own, written for the client.
+#[derive(thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("form submission failed")]
     Form(FormErrors),
@@ -46,13 +50,62 @@ pub enum Error {
         code: &'static str,
         message: String,
     },
-    /// Logged, never shown. A row that isn't there is a 404.
+    /// Logged with [`cause::of_database`], never shown. A row that isn't there is a 404, and a
+    /// database that can't be reached a 503 with the code `DATABASE_UNAVAILABLE`; see
+    /// [`cause::database_unreachable`] for what counts. Any other is a 500.
+    ///
+    /// **That 503 doesn't prove that nothing was saved.** The connection can be lost after
+    /// Postgres has saved a change and before it says so. An app that recognises a save sent
+    /// again must go on doing so after a 503, and not take it for "not saved".
     #[cfg(feature = "db")]
-    #[error(transparent)]
+    #[error("{}", cause::of_database(.0))]
     Database(#[from] sqlx::Error),
-    /// Logged, never shown.
-    #[error(transparent)]
+    /// Logged with [`cause::of`], never shown. A 500, or the same 503 as
+    /// [`Error::Database`] if a database that can't be reached is behind it.
+    #[error("{}", cause::of(.0))]
     Internal(#[from] anyhow::Error),
+}
+
+/// As derived, but for the two whose own `Debug` can hold a value.
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, text): (_, &dyn fmt::Debug) = match self {
+            Self::Unauthorized => return f.write_str("Unauthorized"),
+            Self::UnsupportedMediaType => return f.write_str("UnsupportedMediaType"),
+            Self::TooManyRequests {
+                message,
+                retry_after,
+            } => {
+                return f
+                    .debug_struct("TooManyRequests")
+                    .field("message", message)
+                    .field("retry_after", retry_after)
+                    .finish();
+            }
+            Self::Custom {
+                status,
+                code,
+                message,
+            } => {
+                return f
+                    .debug_struct("Custom")
+                    .field("status", status)
+                    .field("code", code)
+                    .field("message", message)
+                    .finish();
+            }
+            Self::Form(errors) => ("Form", errors),
+            Self::BadRequest(m) => ("BadRequest", m),
+            Self::Forbidden(m) => ("Forbidden", m),
+            Self::NotFound(m) => ("NotFound", m),
+            Self::Conflict(m) => ("Conflict", m),
+            Self::PayloadTooLarge(m) => ("PayloadTooLarge", m),
+            #[cfg(feature = "db")]
+            Self::Database(e) => ("Database", &cause::of_database(e)),
+            Self::Internal(e) => ("Internal", &cause::of(e)),
+        };
+        f.debug_tuple(name).field(text).finish()
+    }
 }
 
 impl Error {
@@ -155,6 +208,21 @@ pub struct ErrorBody {
     pub others: Option<Vec<String>>,
 }
 
+/// The usual body for an address that isn't there: `router.fallback(error::no_such_address)`.
+/// An app that serves a web app puts it on the router of its API, and the web app on the outer.
+pub async fn no_such_address() -> Error {
+    Error::NotFound("Not found".into())
+}
+
+/// The usual body for a method an address doesn't have, a 405. axum adds which it has, as
+/// `Allow`: `router.method_not_allowed_fallback(error::wrong_method)`.
+///
+/// Call that after the last route, nested ones included: it only changes those already there.
+pub async fn wrong_method() -> Error {
+    let status = StatusCode::METHOD_NOT_ALLOWED;
+    Error::custom(status, "METHOD_NOT_ALLOWED", "Method not allowed")
+}
+
 fn answer(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
     let body = ErrorBody {
         code,
@@ -165,7 +233,20 @@ fn answer(status: StatusCode, code: &'static str, message: impl Into<String>) ->
     (status, Json(body)).into_response()
 }
 
-fn internal() -> Response {
+/// For an error that isn't the client's: logs why, and says only which sort it is.
+fn failed(error: &(dyn std::error::Error + 'static), why: String, what: &str) -> Response {
+    #[cfg(feature = "db")]
+    if cause::database_unreachable(error) {
+        tracing::error!(error = %why, "the database can't be reached");
+        return answer(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DATABASE_UNAVAILABLE",
+            "The database can't be reached. Try again shortly.",
+        );
+    }
+    #[cfg(not(feature = "db"))]
+    let _ = error;
+    tracing::error!(error = %why, "{what}");
     answer(
         StatusCode::INTERNAL_SERVER_ERROR,
         "INTERNAL_ERROR",
@@ -216,21 +297,13 @@ impl IntoResponse for Error {
                 code,
                 message,
             } => answer(status, code, message),
-            // Only the error's own line is logged, never its Debug form or Postgres's
-            // detail: those can hold a row's values.
             #[cfg(feature = "db")]
             Error::Database(sqlx::Error::RowNotFound) => {
                 answer(StatusCode::NOT_FOUND, "NOT_FOUND", "Record not found")
             }
             #[cfg(feature = "db")]
-            Error::Database(e) => {
-                tracing::error!(error = %e, "database error");
-                internal()
-            }
-            Error::Internal(e) => {
-                tracing::error!(error = %e, "internal error");
-                internal()
-            }
+            Error::Database(e) => failed(&e, cause::of_database(&e), "database error"),
+            Error::Internal(e) => failed(e.as_ref(), cause::of(&e), "internal error"),
         }
     }
 }
@@ -301,6 +374,8 @@ mod tests {
             assert_eq!(body["message"], message);
             assert_eq!(body.get("columns").is_some(), code == "FORM_ERROR");
             assert_eq!(body.get("others").is_some(), code == "FORM_ERROR");
+            let fields = body.as_object().unwrap().len();
+            assert_eq!(fields, if code == "FORM_ERROR" { 4 } else { 2 }, "{body}");
             assert!(!headers.contains_key("retry-after"));
         }
     }
@@ -317,6 +392,31 @@ mod tests {
                 "others": [],
             })
         );
+    }
+
+    #[test]
+    fn debug_is_as_derived() {
+        for (error, text) in [
+            (Error::Unauthorized, "Unauthorized"),
+            (Error::NotFound("Text".into()), r#"NotFound("Text")"#),
+            (
+                FormErrors::other_only("x"),
+                r#"Form(FormErrors { columns: {}, others: ["x"] })"#,
+            ),
+            (
+                Error::custom(StatusCode::FORBIDDEN, "LOCKED", "Text"),
+                r#"Custom { status: 403, code: "LOCKED", message: "Text" }"#,
+            ),
+            (
+                Error::TooManyRequests {
+                    message: "Text".into(),
+                    retry_after: None,
+                },
+                r#"TooManyRequests { message: "Text", retry_after: None }"#,
+            ),
+        ] {
+            assert_eq!(format!("{error:?}"), text);
+        }
     }
 
     #[test]
@@ -403,15 +503,15 @@ mod tests {
         assert_eq!(body["message"], "Record not found");
 
         let log = logged(|| {
-            let res = Error::from(sqlx::Error::PoolTimedOut).into_response();
+            let res = Error::from(sqlx::Error::Protocol("Text".into())).into_response();
             assert_eq!(res.status().as_u16(), 500);
         });
         assert!(
             log.contains("ERROR") && log.contains("database error"),
             "{log}"
         );
-        assert!(log.contains("pool timed out"), "{log}");
-        assert!(!log.contains("PoolTimedOut"), "{log}");
+        assert!(log.contains("database error: protocol"), "{log}");
+        assert!(!log.contains("Text"), "{log}");
     }
 
     #[cfg(feature = "password")]

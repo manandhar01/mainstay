@@ -24,8 +24,9 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `bcrypt` | reading old bcrypt hashes; turns on `password` |
 | `http` | `client_ip`, `cookie`, `csrf`, `error`, `json`, `list`, `web` |
 | `validate` | `json::ValidJson`, with `validator` rules; turns on `http` |
-| `db` | `health`, and database errors in `error`; turns on `http` |
+| `db` | `health`, and database errors in `error` and `cause`; turns on `http` |
 | `server` | `serve`, `workers` |
+| `http` or `server` | `cause`: why something failed, in words safe for a log |
 | `mail` | `mail`: sending through a mail server, and why it failed in words safe for a log |
 | `openapi` | `utoipa` schemas; turns on `http` |
 

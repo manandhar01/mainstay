@@ -23,7 +23,7 @@ use mainstay::{
     client_ip, config,
     cookie::{Cookie, SameSite},
     csrf,
-    error::{Error as AppError, FormErrors, Result as AppResult},
+    error::{self, Error as AppError, FormErrors, Result as AppResult},
     health::{self, Health},
     json::Json,
     limit::{Limiter, visitor},
@@ -149,7 +149,8 @@ fn router(state: AppState, web_dir: Option<PathBuf>) -> anyhow::Result<Router> {
         .route("/sign-in", post(sign_in))
         .route("/numbers", get(numbers))
         // An unknown address under /api is JSON too, not the web app's page.
-        .fallback(async || AppError::NotFound("Not found".into()))
+        .fallback(error::no_such_address)
+        .method_not_allowed_fallback(error::wrong_method)
         .layer(middleware::from_fn(csrf::json_only))
         .with_state(state);
     let mut app = Router::new().nest("/api", api);
