@@ -348,7 +348,7 @@ mod tests {
 
     /// What `f` logs, as text.
     fn logged(f: impl FnOnce()) -> String {
-        use std::sync::{Arc, Mutex};
+        use std::sync::{Arc, Mutex, Once};
         #[derive(Clone, Default)]
         struct Buffer(Arc<Mutex<Vec<u8>>>);
         impl std::io::Write for Buffer {
@@ -360,6 +360,13 @@ mod tests {
                 Ok(())
             }
         }
+        // For the threads of the other tests: if one of them logs a line first and nobody
+        // listens there, `tracing` can leave that line out here too.
+        static ELSEWHERE: Once = Once::new();
+        ELSEWHERE.call_once(|| {
+            let nowhere = tracing_subscriber::fmt().with_writer(std::io::sink);
+            tracing::subscriber::set_global_default(nowhere.finish()).unwrap();
+        });
         let buffer = Buffer::default();
         let writer = buffer.clone();
         let subscriber = tracing_subscriber::fmt()

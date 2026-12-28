@@ -8,10 +8,10 @@ state and tables, and calls what it needs.
 
 ```toml
 [dependencies]
-mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.1.1", features = ["db", "password", "server"] }
+mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.1.2", features = ["db", "password", "server"] }
 
 [dev-dependencies]
-mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.1.1" }
+mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.1.2" }
 ```
 
 Pin a tag. `0.x.0` may need changes in the app, listed in [CHANGELOG.md](CHANGELOG.md); `0.x.y` never
@@ -26,6 +26,7 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `validate` | `json::ValidJson`, with `validator` rules; turns on `http` |
 | `db` | `health`, and database errors in `error`; turns on `http` |
 | `server` | `serve`, `workers` |
+| `mail` | `mail`: sending through a mail server, and why it failed in words safe for a log |
 | `openapi` | `utoipa` schemas; turns on `http` |
 
 An app that sets profiles for its own build should keep `argon2` and `blake2` optimised in `dev`, or
@@ -40,7 +41,8 @@ opt-level = 3
 ```
 
 `mainstay-test` gives each test its own migrated database on the server in `DATABASE_URL`, and a client
-for sending requests to a router. It drops only databases named `<app>_t_…` and `<app>_tpl_…`.
+for sending requests to a router. It drops only databases named `<app>_t_…` and `<app>_tpl_…`. Its
+feature `mail` adds a stand-in for a mail server.
 
 ## Work on it
 
