@@ -8,6 +8,7 @@
   the receiver, and is in `Failed::own_words`.
 - `mail::Mailer` adds a second mail server for what the first doesn't take. A time limit around its `send`
   has to be longer than `Limits::longest_send`.
+- `mail::check` says in one line for the log whether email works, with a prefix of the app's choice.
 - `mainstay-test`: new feature `mail`, with a stand-in for a mail server that can refuse, stall or go away.
 
 ## 0.1.1 (2026-12-25)

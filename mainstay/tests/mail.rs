@@ -537,3 +537,22 @@ async fn the_log_says_why_the_backup_was_needed_in_safe_words() {
         "{log}"
     );
 }
+
+/// Apps keep them behind a trait of their own.
+#[tokio::test]
+async fn its_futures_can_be_boxed_and_moved_to_another_thread() {
+    type Boxed<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+    let (main, _backup, mailer) = pair(How::Works, How::Works).await;
+    let receiver = String::from(ME);
+    let make = |from: &Mailbox| {
+        Ok(Message::builder()
+            .from(from.clone())
+            .to(receiver.parse()?)
+            .body(String::new())?)
+    };
+    let sending: Boxed<'_, _> = Box::pin(mailer.send(Via::Either, make));
+    sending.await.unwrap();
+    let checking: Boxed<'_, _> = Box::pin(mailer.check());
+    assert_eq!(checking.await.unwrap(), None);
+    assert_eq!(main.emails().len(), 1);
+}
