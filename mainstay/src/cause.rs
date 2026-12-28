@@ -13,6 +13,7 @@ use std::{error::Error, io};
 #[cfg(feature = "db")]
 use sqlx::{
     error::DatabaseError,
+    migrate::MigrateError,
     postgres::{PgDatabaseError, PgErrorPosition},
 };
 
@@ -35,6 +36,7 @@ pub struct Safe(pub String);
 ///   marked [`Safe`]. Of several of the same sort only the outermost is: `anyhow` doesn't tell
 ///   the others from texts that aren't safe.
 /// - A database error is told as by [`of_database`], at any depth.
+/// - A failed migration is told by its number, with the database error if there is one.
 /// - This crate's errors about settings, passwords and mail keep their text, which holds no value.
 /// - An I/O or JSON error is told by its kind.
 /// - Any other text is left out, and the line says so if nothing else tells the cause.
@@ -61,6 +63,10 @@ fn known(error: &(dyn Error + 'static)) -> Option<String> {
     #[cfg(feature = "db")]
     if let Some(e) = error.downcast_ref::<sqlx::Error>() {
         return Some(of_database(e));
+    }
+    #[cfg(feature = "db")]
+    if let Some(e) = error.downcast_ref::<MigrateError>() {
+        return of_migration(e);
     }
     // What is left of sqlx's error in one of an app's own that stands for it.
     #[cfg(feature = "db")]
@@ -159,6 +165,22 @@ pub fn of_database(error: &sqlx::Error) -> String {
         _ => "another kind".to_string(),
     };
     format!("database error: {kind}")
+}
+
+/// Of the others, some hold a text that can be from anywhere, and some an error that is told
+/// by itself.
+#[cfg(feature = "db")]
+fn of_migration(error: &MigrateError) -> Option<String> {
+    use MigrateError::*;
+    match error {
+        ExecuteMigration(e, number) => {
+            Some(format!("migration {number} failed: {}", of_database(e)))
+        }
+        // Nothing but numbers in a fixed text.
+        VersionMissing(_) | VersionMismatch(_) | VersionNotPresent(_) | VersionTooOld(..)
+        | VersionTooNew(..) | Dirty(_) => Some(error.to_string()),
+        _ => None,
+    }
 }
 
 #[cfg(feature = "db")]

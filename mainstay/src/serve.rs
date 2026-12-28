@@ -110,6 +110,9 @@ impl Server {
 
     /// How long open requests may take to finish after the stop. 5 seconds unless set;
     /// Docker ends the process 10 seconds after asking.
+    ///
+    /// A handler is cut off only where it awaits: one that computes for long without that
+    /// goes on past the limit, and the stop waits for it.
     pub fn drain(mut self, limit: Duration) -> Self {
         self.drain = limit;
         self
