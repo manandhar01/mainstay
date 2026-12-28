@@ -7,7 +7,7 @@ use lettre::{
     message::{Body, Mailbox, header::ContentTransferEncoding},
 };
 use mainstay::{
-    mail::{At, Encryption, Limits, Mailer, Names, Server, Settings, Via},
+    mail::{At, Encryption, Failed, Limits, Mailer, Names, Server, Settings, Via},
     secret::Secret,
 };
 use mainstay_test::mail_server::{How, MailServer, PASSWORD, USER};
@@ -451,6 +451,11 @@ async fn after_a_failure_the_backup_goes_first_for_a_while() {
     assert_eq!((main.emails().len(), backup.emails().len()), (3, 3));
 }
 
+/// How far the main server and the backup came.
+fn how_far(error: &mainstay::mail::Error) -> [Option<At>; 2] {
+    [error.main(), error.backup()].map(|failed| failed.map(Failed::at))
+}
+
 #[tokio::test]
 async fn both_refusals_are_kept_apart() {
     let refusals = (
@@ -465,6 +470,7 @@ async fn both_refusals_are_kept_apart() {
                     too: the mail server answered 550 5.1.1 (no such address)";
         assert_eq!(error.to_string(), safe);
         assert!(!format!("{error:?}").contains("marker"), "{error:?}");
+        assert_eq!(how_far(&error), [Some(At::SignIn), Some(At::Email)]);
         let words = error.own_words();
         let (one, two) = words.split_once("; the backup too: ").unwrap();
         assert!(one.contains("marker-one") && two.contains("marker-two"));
@@ -482,6 +488,7 @@ async fn an_email_that_cannot_be_made_marks_no_server() {
     for receiver in ["marker@@example.com", "आशा@example.com"] {
         let error = mailer.send(Via::Either, to(receiver)).await.unwrap_err();
         assert!(!error.to_string().contains("example.com"), "{error}");
+        assert_eq!(how_far(&error), [Some(At::Message); 2]);
     }
     assert_eq!((main.begun(), backup.begun()), (0, 0));
     assert_eq!(mailer.check().await.unwrap(), None);
@@ -493,7 +500,8 @@ async fn an_email_that_cannot_be_made_marks_no_server() {
 async fn one_server_by_name_is_the_only_one_asked() {
     let (main, backup, mailer) = pair(How::RefusesSignIn("535 no"), How::Works).await;
     assert!(mailer.has_backup());
-    mailer.send(Via::Main, to(ME)).await.unwrap_err();
+    let error = mailer.send(Via::Main, to(ME)).await.unwrap_err();
+    assert_eq!(how_far(&error), [Some(At::SignIn), None]);
     assert_eq!((main.connections(), backup.connections()), (1, 0));
     mailer.send(Via::Backup, to(ME)).await.unwrap();
     assert_eq!((main.connections(), backup.connections()), (1, 1));
@@ -573,10 +581,12 @@ async fn without_a_backup_the_main_server_is_all_there_is() {
     let error = mailer.send(Via::Either, to(ME)).await.unwrap_err();
     assert_eq!(error.to_string(), "the mail server answered 550");
     assert!(error.own_words().contains("marker"));
+    assert_eq!(how_far(&error), [Some(At::Email), None]);
     // Whether one refusal says something about the server is for the app to judge.
     assert_eq!(mailer.check().await.unwrap(), None);
     let error = mailer.send(Via::Backup, to(ME)).await.unwrap_err();
     assert_eq!(error.to_string(), "there is no backup mail server");
+    assert_eq!(how_far(&error), [None, None]);
     stand_in.is_now(How::RefusesSignIn("535 marker"));
     let error = mailer.check().await.unwrap_err();
     assert!(!error.to_string().contains("backup"), "{error}");

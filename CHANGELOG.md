@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 (2026-12-28)
+
+- `mail::Error` tells its two parts: `main()` and `backup()` are each server's `Failed`, if it was
+  asked. So an app can ask how far each came, such as to tell a refused email from a failed sign-in.
+
 ## 0.1.2 (2026-12-28)
 
 Nothing changes for an app that doesn't turn on `mail`. One that does also needs `lettre` 0.11.26 or

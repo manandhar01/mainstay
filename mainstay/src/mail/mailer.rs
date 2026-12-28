@@ -68,6 +68,16 @@ pub struct Error {
 }
 
 impl Error {
+    /// Why the main server didn't take it or let us in; `None` if it wasn't asked.
+    pub fn main(&self) -> Option<&Failed> {
+        self.main.as_ref()
+    }
+
+    /// The same of the backup; `None` if it wasn't asked, or there is none.
+    pub fn backup(&self) -> Option<&Failed> {
+        self.backup.as_ref()
+    }
+
     /// What the servers said, which can quote the receiver, the email or the password: not
     /// for a log.
     pub fn own_words(&self) -> String {
