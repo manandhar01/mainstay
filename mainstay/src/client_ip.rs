@@ -7,6 +7,10 @@ use axum::http::HeaderMap;
 /// The caller's address. `X-Forwarded-For` counts only when the direct `peer` is one of
 /// the `trusted` proxies; otherwise anyone could pick the address that limits and logs
 /// see.
+///
+/// **It can be the proxy's own address**: when a trusted proxy sends no `X-Forwarded-For`, or
+/// one that can't be read. A limit by address then counts everybody behind that proxy as one
+/// caller, so check that the proxy sets the header.
 pub fn resolve(headers: &HeaderMap, peer: Option<IpAddr>, trusted: &[IpAddr]) -> Option<IpAddr> {
     let peer = peer?.to_canonical();
     let is_proxy = |ip: &IpAddr| trusted.iter().any(|t| t.to_canonical() == *ip);

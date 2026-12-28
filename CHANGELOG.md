@@ -6,6 +6,11 @@ Nothing an app must do.
 
 - `cause` says "the host's name can't be looked up" for a database, or another server, whose name isn't
   found. Before, the log said only "uncategorized error".
+- `cause::of` tells a failed migration by its number, with the database error's code. Before, it left out
+  the number, and all of an error such as a missing migration. An app that added the number itself, as
+  `Safe`, can drop that; until then the log may say it twice.
+- The docs say when `client_ip::resolve` gives the proxy's own address, and that `Server::drain` can't cut
+  off a handler that never awaits.
 
 ## 0.2.0 (2026-12-28)
 

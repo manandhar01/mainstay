@@ -20,7 +20,7 @@ use mainstay_test::{Client, Res, TestDb};
 use serde_json::{Value, json};
 use sqlx::{
     AssertSqlSafe, Connection, Executor, PgConnection, PgPool,
-    migrate::Migrator,
+    migrate::{MigrateError, Migrator},
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use support::Log;
@@ -280,6 +280,34 @@ fn a_text_marked_safe_is_logged() {
     ] {
         assert_eq!(cause::of(&error), says);
     }
+}
+
+#[tokio::test]
+async fn a_failed_migration_is_told_by_its_number() {
+    let db = database().await;
+    let db = db.pool();
+    let newer = "INSERT INTO _sqlx_migrations \
+                 (version, description, success, checksum, execution_time) \
+                 VALUES (42, 'Zebra', true, '', 0)";
+    db.execute(newer).await.unwrap();
+    let error = MIGRATOR.run(&db).await.unwrap_err();
+    assert_eq!(
+        cause::of(&anyhow::Error::from(error).context("migrating")),
+        "migrating: migration 42 was previously applied but is missing in the resolved migrations"
+    );
+
+    let failed = MigrateError::ExecuteMigration(quoting(&db).await, 7);
+    assert_eq!(
+        cause::of(&failed.into()),
+        "migration 7 failed: database error code=22P02"
+    );
+    let around = MigrateError::Execute(quoting(&db).await);
+    assert_eq!(cause::of(&around.into()), "database error code=22P02");
+    // Not only numbers.
+    no_value(&cause::of(
+        &MigrateError::CreateSchemasNotSupported(VALUE.into()).into(),
+    ));
+    no_value(&cause::of(&MigrateError::Source(VALUE.into()).into()));
 }
 
 #[test]
