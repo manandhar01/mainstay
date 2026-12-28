@@ -41,7 +41,8 @@ opt-level = 3
 ```
 
 `mainstay-test` gives each test its own migrated database on the server in `DATABASE_URL`, and a client
-for sending requests to a router. Its feature `mail` adds a stand-in for a mail server. It drops only databases named `<app>_t_…` and `<app>_tpl_…`.
+for sending requests to a router. It drops only databases named `<app>_t_…` and `<app>_tpl_…`. Its
+feature `mail` adds a stand-in for a mail server.
 
 ## Work on it
 

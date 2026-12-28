@@ -171,6 +171,10 @@ fn meaning(at: At, code: u16, enhanced: Option<&str>) -> Option<&'static str> {
     let is_temporary = code / 100 == 4;
     let detail = enhanced.and_then(|code| code.split_once('.')).map(|c| c.1);
     let found = match (at, detail, code) {
+        // Temporary: many servers use a code such as 4.7.1 for "try again later".
+        (At::SignIn, ..) if is_temporary => "it can't sign us in just now",
+        (At::Email, Some("2.2"), _) => "the mailbox is full",
+        (At::Email, ..) if is_temporary => "not now",
         (At::SignIn, Some("7.8"), _) | (At::SignIn, None, 535) => "wrong user name or password",
         (At::SignIn, Some("7.13"), _) => "the account is disabled",
         (At::SignIn, Some("7.1"), _) | (At::SignIn, None, 525) => {
@@ -179,12 +183,9 @@ fn meaning(at: At, code: u16, enhanced: Option<&str>) -> Option<&'static str> {
         (At::SignIn, Some("7.9" | "7.11"), _) | (At::SignIn, None, 534 | 538) => {
             "this way of signing in isn't accepted"
         }
-        (At::SignIn, ..) if is_temporary => "it can't sign us in just now",
         (At::Email, Some("1.1"), _) => "no such address",
         (At::Email, Some("2.1"), _) => "the mailbox is disabled",
-        (At::Email, Some("2.2"), _) => "the mailbox is full",
         (At::Email, Some("7.1"), _) => "sending it isn't allowed",
-        (At::Email, ..) if is_temporary => "not now",
         _ => return None,
     };
     Some(found)
@@ -227,7 +228,9 @@ mod tests {
         for (at, code, said, means) in [
             (At::SignIn, 535, "5.7.8 marker", Some(wrong)),
             (At::SignIn, 535, "marker", Some(wrong)),
-            (At::SignIn, 454, "4.7.8 marker", Some(wrong)),
+            // For now only, whatever the detail says.
+            (At::SignIn, 454, "4.7.8 marker", Some(not_now)),
+            (At::SignIn, 454, "4.7.1 marker", Some(not_now)),
             (
                 At::SignIn,
                 525,
@@ -261,6 +264,9 @@ mod tests {
                 Some("sending it isn't allowed"),
             ),
             (At::Email, 451, "4.3.0 marker", Some("not now")),
+            (At::Email, 451, "4.7.1 marker", Some("not now")),
+            (At::Email, 450, "4.1.1 marker", Some("not now")),
+            (At::Email, 450, "4.2.1 marker", Some("not now")),
             (At::Email, 451, "marker", Some("not now")),
             (At::Email, 550, "marker", None),
             (At::Email, 535, "5.7.8 marker", None),
