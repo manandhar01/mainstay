@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-28)
 
 Nothing changes for an app that doesn't turn on `mail`. One that does also needs `lettre` 0.11.26 or
 later among its own dependencies, to make its emails.
