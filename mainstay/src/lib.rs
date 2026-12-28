@@ -24,6 +24,8 @@ pub mod mail;
 #[cfg(feature = "password")]
 pub mod password;
 pub mod patch;
+#[cfg(feature = "report")]
+pub mod report;
 pub mod secret;
 #[cfg(feature = "server")]
 pub mod serve;

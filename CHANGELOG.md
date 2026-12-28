@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+Nothing an app must do, and nothing changes for one that doesn't turn on `report`.
+
+- New feature `report`. `report::start` sends errors and panics to a server that speaks Sentry's
+  protocol, and `report::layer` joins it to the app's log. The user, the request's content, email
+  addresses and private fields never leave; an app adds its own field names to the common ones. Dropping
+  the guard takes at most 2 seconds, also when the server never answers.
+- `report::dsn` only checks a DSN. Its error doesn't show it, and `cause::of` tells it.
+- `mainstay-test`: new feature `report`. `report::sent` gives back what would have been sent, so that an app
+  can test its own private fields.
+
+An app that has its own copy can drop its scrubbing, its guard with a thread, its `tracing` layers, and
+`sentry` and `rustls` from its dependencies if nothing else needs them: it uses `mainstay::report::sentry`,
+since with two versions reports are lost without a word. For the same error or panic the message, logger,
+exception, tags and extra are as in Sentry's own crate, so the server groups them as before. Look for these
+differences:
+
+- The common names may be more than the app had, such as `session` or `otp`. Pass those of its own that are
+  missing. One of up to three letters matches only as a word of its own.
+- No `SENTRY_…` variable is read, nor `SSL_VERIFY`. Without an environment an event has none, where Sentry's
+  crate says "production" or "development".
+- tower-http's line about a caught panic is left out like its "response failed", so a handler that panics
+  is reported once and not twice.
+
 ## 0.2.1 (2026-12-28)
 
 Nothing an app must do.

@@ -37,7 +37,8 @@ pub struct Safe(pub String);
 ///   the others from texts that aren't safe.
 /// - A database error is told as by [`of_database`], at any depth.
 /// - A failed migration is told by its number, with the database error if there is one.
-/// - This crate's errors about settings, passwords and mail keep their text, which holds no value.
+/// - This crate's errors about settings, passwords, mail and a report's DSN keep their text, which
+///   holds no value.
 /// - An I/O or JSON error is told by its kind.
 /// - Any other text is left out, and the line says so if nothing else tells the cause.
 pub fn of(error: &anyhow::Error) -> String {
@@ -96,6 +97,10 @@ fn known(error: &(dyn Error + 'static)) -> Option<String> {
     }
     #[cfg(feature = "mail")]
     if let Some(e) = error.downcast_ref::<crate::mail::SettingsError>() {
+        return Some(e.to_string());
+    }
+    #[cfg(feature = "report")]
+    if let Some(e) = error.downcast_ref::<crate::report::DsnError>() {
         return Some(e.to_string());
     }
     if let Some(e) = error.downcast_ref::<Safe>() {
