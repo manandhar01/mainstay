@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 (2026-12-28)
 
 Nothing an app must do, and nothing changes for one that doesn't turn on `report`.
 
