@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- New feature `mail`. `mail::Server` sends an email that the app made and checks that signing in works.
+  A server that took the email and never answers the goodbye has still taken it. An error shows the
+  numbers of the server's answer and what common ones mean, never what the server said: that can quote
+  the receiver, and is in `Failed::own_words`.
+- `mainstay-test`: new feature `mail`, with a stand-in for a mail server that can refuse, stall or go away.
+
 ## 0.1.1 (2026-12-25)
 
 - `json::Json` and `ValidJson` no longer build the whole body in memory first. A crafted body could

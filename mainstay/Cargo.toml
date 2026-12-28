@@ -15,6 +15,7 @@ http = ["dep:anyhow", "dep:axum", "dep:serde_json", "dep:serde_path_to_error", "
 validate = ["http", "dep:validator"]
 db = ["http", "dep:sqlx", "dep:tokio"]
 server = ["dep:anyhow", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tower", "dep:tracing"]
+mail = ["dep:anyhow", "dep:lettre", "dep:rustls", "dep:tokio", "dep:tracing"]
 openapi = ["http", "dep:utoipa"]
 
 [dependencies]
@@ -31,6 +32,8 @@ axum = { workspace = true, optional = true }
 bcrypt = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
+lettre = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 serde_path_to_error = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true }
@@ -43,7 +46,7 @@ validator = { workspace = true, optional = true }
 
 [dev-dependencies]
 tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
-mainstay-test = { path = "../mainstay-test" }
+mainstay-test = { path = "../mainstay-test", features = ["mail"] }
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 anyhow.workspace = true
 tempfile = "3"
@@ -61,6 +64,10 @@ required-features = ["db", "password", "server"]
 [[test]]
 name = "health"
 required-features = ["db"]
+
+[[test]]
+name = "mail"
+required-features = ["mail"]
 
 [[test]]
 name = "serve"

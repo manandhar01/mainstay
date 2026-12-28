@@ -17,6 +17,8 @@ pub mod json;
 pub mod limit;
 #[cfg(feature = "http")]
 pub mod list;
+#[cfg(feature = "mail")]
+pub mod mail;
 #[cfg(feature = "password")]
 pub mod password;
 pub mod patch;
