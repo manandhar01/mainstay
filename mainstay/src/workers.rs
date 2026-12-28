@@ -10,7 +10,7 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout_at},
 };
 
-use crate::serve::Stop;
+use crate::{cause, serve::Stop};
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(300);
@@ -37,7 +37,7 @@ impl Workers {
     /// Starts a worker that runs until its [`Stop`]. After an error or a panic, `work` is
     /// called again: in 1 second, then 2, up to 5 minutes. `Ok` ends it for good.
     ///
-    /// An error is logged as one. A panic is logged as a warning, since the app's panic
+    /// An error is logged as one, by [`cause::of`]. A panic is logged as a warning, since the app's panic
     /// hook has already reported it.
     pub fn spawn<F, Fut>(&mut self, name: &'static str, mut work: F)
     where
@@ -137,7 +137,7 @@ where
     // The name is in the message, as errors are grouped by it.
     match outcome {
         Some(Ok(Ok(()))) => return true,
-        Some(Ok(Err(e))) => tracing::error!(error = %e, "worker {name} failed"),
+        Some(Ok(Err(e))) => tracing::error!(error = %cause::of(&e), "worker {name} failed"),
         Some(Err(_)) | None => tracing::warn!("worker {name} panicked and will run again"),
     }
     false
