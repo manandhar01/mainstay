@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-28)
 
-This becomes 0.2.0: an answer changes, and so does what the log says.
+An answer changes, and so does what the log says.
 
 **No private data in the log**
 
