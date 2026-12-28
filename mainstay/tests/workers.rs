@@ -2,7 +2,7 @@
 
 use std::{
     io::Write,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Once},
     time::Duration,
 };
 
@@ -44,6 +44,13 @@ impl Write for Log {
 impl Log {
     /// Collects this thread's log until the guard is dropped.
     fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        // For the threads of the other tests: if one of them logs a line first and nobody
+        // listens there, `tracing` can leave that line out here too.
+        static ELSEWHERE: Once = Once::new();
+        ELSEWHERE.call_once(|| {
+            let nowhere = tracing_subscriber::fmt().with_writer(std::io::sink);
+            tracing::subscriber::set_global_default(nowhere.finish()).unwrap();
+        });
         let log = Self::default();
         let writer = log.clone();
         let subscriber = tracing_subscriber::fmt()
