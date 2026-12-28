@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Nothing an app must do.
+
+- `cause` says "the host's name can't be looked up" for a database, or another server, whose name isn't
+  found. Before, the log said only "uncategorized error".
+
 ## 0.2.0 (2026-12-28)
 
 An answer changes, and so does what the log says.
