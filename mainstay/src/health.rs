@@ -1,4 +1,9 @@
 //! Whether the app can do its work, for monitoring and deploys.
+//!
+//! Every app has it at `GET /api/health`, without sign-in, so that monitoring and deploy scripts
+//! ask each one the same way. If a web app of its own stands in front, ask through that one: then
+//! 200 means that both work. The answer is open to all, so nothing else goes in, such as the
+//! app's version.
 
 use std::time::Duration;
 
@@ -22,7 +27,7 @@ pub struct Health {
     pub database: bool,
 }
 
-/// Asks the database for an answer. Use it from the app's own `GET /health` handler.
+/// Asks the database for an answer. Use it from the app's own `GET /api/health` handler.
 pub async fn check(db: &PgPool) -> Health {
     let asked = sqlx::query("SELECT 1").execute(db);
     let database = matches!(tokio::time::timeout(LIMIT, asked).await, Ok(Ok(_)));

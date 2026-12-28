@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Nothing an app must do.
+
+- `health`: the docs name one address for all apps, `GET /api/health`, and say what to ask when a web app
+  stands in front. The check itself is as before.
+
 ## 0.2.2 (2026-12-28)
 
 Nothing an app must do, and nothing changes for one that doesn't turn on `report`.
