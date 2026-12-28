@@ -9,7 +9,7 @@ cargo test --workspace --all-features
 cargo test --quiet -p mainstay --lib --features password password::
 # Each feature alone, so a dependency missing from one shows.
 cargo clippy -p mainstay --no-default-features -- -D warnings
-for f in password bcrypt http validate db server mail openapi; do
+for f in password bcrypt http validate db server mail report openapi; do
     echo "feature $f"
     cargo clippy --quiet -p mainstay --no-default-features --features "$f" -- -D warnings
 done
