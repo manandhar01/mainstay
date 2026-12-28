@@ -353,6 +353,25 @@ async fn a_database_that_is_not_there() {
     is_unavailable(ask().await.unwrap_err().into(), "pool closed").await;
 }
 
+/// Such as a typing mistake in the settings. The name itself stays out of the log.
+#[tokio::test]
+async fn a_database_whose_host_is_unknown() {
+    let host = "zebra.invalid";
+    let ask = async || {
+        let nowhere = PgConnectOptions::new().host(host);
+        PgConnection::connect_with(&nowhere).await.unwrap_err()
+    };
+    let says = "the host's name can't be looked up";
+    let direct = cause::of_database(&ask().await);
+    assert_eq!(direct, format!("database error: {says}"));
+    is_unavailable(ask().await.into(), says).await;
+
+    let found = tokio::net::lookup_host((host, 80)).await.map(|_| ());
+    let other = anyhow::Error::from(found.unwrap_err()).context("asking for the rates");
+    let logged = cause::of(&other);
+    assert_eq!(logged, format!("asking for the rates: I/O error: {says}"));
+}
+
 #[tokio::test]
 async fn a_database_that_goes_away_while_in_use() {
     let db = database().await;

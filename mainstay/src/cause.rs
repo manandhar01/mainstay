@@ -106,6 +106,10 @@ fn of_io(error: &io::Error) -> String {
     match error.kind() {
         // The system's own words; any other text can be from anywhere.
         _ if error.raw_os_error().is_some() => error.to_string(),
+        // The standard library has no kind for it, only this text.
+        _ if error.to_string().starts_with("failed to lookup address") => {
+            "the host's name can't be looked up".into()
+        }
         kind => kind.to_string(),
     }
 }
