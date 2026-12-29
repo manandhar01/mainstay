@@ -17,6 +17,7 @@ db = ["http", "dep:sqlx", "dep:tokio", "sqlx/migrate"]
 server = ["dep:anyhow", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tower", "dep:tracing"]
 mail = ["dep:anyhow", "dep:lettre", "dep:rustls", "dep:tokio", "dep:tracing"]
 report = ["dep:rustls", "dep:sentry", "dep:tracing", "dep:tracing-subscriber", "rustls/ring", "rustls/std"]
+outbox = ["db", "server", "sqlx/json"]
 openapi = ["http", "dep:utoipa"]
 
 [dependencies]
@@ -80,6 +81,10 @@ required-features = ["mail"]
 [[test]]
 name = "mail_log"
 required-features = ["mail"]
+
+[[test]]
+name = "outbox"
+required-features = ["outbox"]
 
 [[test]]
 name = "report"
