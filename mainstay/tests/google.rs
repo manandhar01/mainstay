@@ -122,6 +122,8 @@ async fn what_is_refused() {
             Ok(_) => panic!("{what} was taken"),
         }
     }
+    let long = verify(&"a".repeat(20_000)).await.err();
+    assert_eq!(long, Some(NotVerified::Refused("it is too long")));
     assert!(verify(&good).await.is_ok());
 }
 

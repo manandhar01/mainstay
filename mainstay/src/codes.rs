@@ -14,8 +14,19 @@
 //! if codes::check(&db, &whose, &typed).await? == Checked::Right { … }
 //! ```
 //!
-//! What the app must see to: an address without an account gets the same answer as one with an
-//! account, and one visitor can ask and try only so often ([`crate::limit`]).
+//! What the app must see to:
+//!
+//! - **An address without an account gets the same answers**, and as fast: when a code is asked for,
+//!   and when one is typed. So call [`check`] for it too, with `user_id: None`, and give
+//!   [`Checked::Wrong`] and [`Checked::TooManyTries`] one text.
+//! - One visitor can ask and try only so often ([`crate::limit`]).
+//! - **Anybody who knows an address can use up its tries**, again and again, so its owner can't use a
+//!   code meanwhile. A limit for each visitor doesn't stop that. So other ways to sign in must not
+//!   depend on codes.
+//! - Somebody who never stops has 480 tries a day at one account: a chance of about 0.05 %. A limit
+//!   for each account and day lowers it, but makes it easier to keep the owner out. Better, let
+//!   somebody know when [`Checked::TooManyTries`] keeps coming.
+//! - The email goes to the address in lowercase, as it is saved here, not as it was typed.
 //!
 //! The app copies [`SQL`] into a migration of its own; `mainstay_test::table::assert_same` checks it.
 //! It calls [`purge`] now and then. Only a hash of a code is stored. That keeps it out of plain
@@ -73,7 +84,7 @@ impl fmt::Display for Code {
 pub enum NotMade {
     #[error("a code was sent less than a minute ago")]
     TooSoon,
-    /// Until the last code expires, at most 15 minutes.
+    /// Until the last code expires, at most 15 minutes. Then somebody can use them up again.
     #[error("too many wrong codes")]
     TooManyTries,
     #[error("saving a code failed")]
@@ -87,6 +98,8 @@ pub enum Checked {
     /// Or expired, used, or never sent.
     Wrong,
     /// The right one doesn't work any more either.
+    ///
+    /// Don't tell a visitor who isn't signed in: only an address with an account gets here.
     TooManyTries,
 }
 
@@ -123,6 +136,8 @@ pub async fn make(conn: &mut PgConnection, whose: &For<'_>) -> Result<Code, NotM
 /// Counts a try and says whether `typed` is the code. The right one is used up by that.
 ///
 /// It takes the pool and not a transaction, so that nothing can roll back the count.
+/// Look at everything else first, such as whether a new password is long enough: if that is
+/// refused afterwards, the code is gone.
 pub async fn check(db: &PgPool, whose: &For<'_>, typed: &str) -> sqlx::Result<Checked> {
     let typed = typed.trim();
     if typed.len() != 6 || !typed.bytes().all(|c| c.is_ascii_digit()) {
