@@ -86,3 +86,33 @@ async fn it_leaves_nothing_behind() {
         .unwrap();
     assert!(gone);
 }
+
+/// An app's tests may give each test a schema of its own.
+#[tokio::test]
+async fn the_table_is_looked_for_in_the_schema_in_use() {
+    // "sys_x" is in no schema of this name, and the name needs quotes.
+    let db = with("").await;
+    sqlx::raw_sql("CREATE SCHEMA \"Test-1\"")
+        .execute(&db.pool())
+        .await
+        .unwrap();
+    let options = db.pool().connect_options().as_ref().clone();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.options([("search_path", "\"Test-1\"")]))
+        .await
+        .unwrap();
+    let users = "CREATE TABLE sys_users (id INTEGER PRIMARY KEY);";
+    sqlx::raw_sql(AssertSqlSafe(format!("{users} {SQL}")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(complaint(pool.clone()).await, None);
+
+    sqlx::raw_sql("ALTER TABLE sys_x ALTER COLUMN user_id DROP NOT NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let said = complaint(pool).await.expect("a difference");
+    assert!(said.contains("user_id bigint NOT NULL"), "{said}");
+}

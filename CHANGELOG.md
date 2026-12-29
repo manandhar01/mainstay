@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4 (2026-12-29)
+
+Nothing an app must do.
+
+- `mainstay-test`: `table::assert_same` looks for the table in the schema that the connection uses, not only
+  in `public`, so it also works in an app whose tests have a schema each.
+- `docs/shared-features.md`: which columns of `sys_sessions` are only for apps that record them, what the
+  table of refresh tokens holds, and when a time may have no zone.
+
 ## 0.2.3 (2026-12-29)
 
 Nothing an app must do, and nothing changes for one that turns on neither `outbox` nor `save-once`.
