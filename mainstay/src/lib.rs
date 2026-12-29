@@ -28,6 +28,8 @@ pub mod password;
 pub mod patch;
 #[cfg(feature = "report")]
 pub mod report;
+#[cfg(feature = "save-once")]
+pub mod save_once;
 pub mod secret;
 #[cfg(feature = "server")]
 pub mod serve;
