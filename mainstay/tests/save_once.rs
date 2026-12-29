@@ -274,6 +274,36 @@ async fn earlier_claims_nothing() {
     assert_eq!(once.claim(&mut conn).await.unwrap(), None);
 }
 
+/// Or nothing would be recorded, and nobody would know.
+#[tokio::test]
+async fn keep_needs_a_claim() {
+    let (_db, pool) = database().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let once = once(1, KEY, "thing", &json!(1)).await;
+    let answer = Answer {
+        status: 201,
+        response: None,
+    };
+    let error = once.keep(&mut conn, &answer).await.unwrap_err();
+    // Not `RowNotFound`, which is a 404.
+    assert!(
+        matches!(error, sqlx::Error::InvalidArgument(_)),
+        "{error:?}"
+    );
+}
+
+/// A refused save asks after its rollback, when its own claim is gone.
+#[tokio::test]
+async fn earlier_after_a_rollback() {
+    let (_db, pool) = database().await;
+    let once = once(1, KEY, "thing", &json!(1)).await;
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(once.claim(&mut tx).await.unwrap(), None);
+    tx.rollback().await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(once.earlier(&mut conn).await.unwrap(), None);
+}
+
 #[tokio::test]
 async fn a_deleted_user_takes_their_keys_along() {
     let (_db, pool) = database().await;

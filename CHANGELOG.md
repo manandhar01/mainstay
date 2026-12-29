@@ -13,6 +13,7 @@ Nothing an app must do, and nothing changes for one that turns on neither `outbo
 - New feature `outbox`: emails wait in a table of its own, `sys_email_outbox`, until they are sent. An app
   that wants it copies `outbox::SQL` into a migration, queues emails in its transactions, and starts the
   worker with its own way to send one. The content is wiped once an email is sent or given up.
+  `Outbox::retry_failed` is for when the mail server is back.
 - New feature `save-once`: a save that is sent again with the same `Idempotency-Key` is recorded once, and
   gets the first answer. The key goes into a table of its own, `sys_saved_requests`, in the transaction that
   saves. An app that wants it copies `save_once::SQL` into a migration and calls `save_once::purge` now and
