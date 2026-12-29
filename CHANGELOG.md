@@ -8,6 +8,10 @@ Nothing an app must do.
   address, also for somebody without an account yet. Six digits, 15 minutes, five tries. They are in a table
   of its own, `sys_email_codes`. An app that wants it copies `codes::SQL` into a migration, sends the code
   that `codes::make` gives, and calls `codes::purge` now and then.
+- New feature `google`: checks the token that Google gives a web page after somebody signed in, and says who
+  it was. It also says whether Google runs the address itself: only then can't it have passed to somebody else
+  since. Finding or making the account, and signing in, stay with the app.
+- `mainstay-test`: new feature `google` makes such tokens for an app's tests.
 
 ## 0.2.5 (2026-12-29)
 

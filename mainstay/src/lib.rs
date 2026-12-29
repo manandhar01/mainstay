@@ -14,6 +14,8 @@ pub mod cookie;
 pub mod csrf;
 #[cfg(feature = "http")]
 pub mod error;
+#[cfg(feature = "google")]
+pub mod google;
 #[cfg(feature = "db")]
 pub mod health;
 #[cfg(feature = "http")]

@@ -32,6 +32,7 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `report` | `report`: errors and panics sent to a server that speaks Sentry's protocol, without private data |
 | `save-once` | `save_once`: a save that is sent twice is recorded once, in a table of its own; turns on `db` |
 | `codes` | `codes`: one-time codes sent by email, in a table of its own; turns on `db` |
+| `google` | `google`: who signed in, from the token that Google signs |
 | `openapi` | `utoipa` schemas; turns on `http` |
 
 An app that sets profiles for its own build should keep `argon2` and `blake2` optimised in `dev`, or
@@ -47,7 +48,8 @@ opt-level = 3
 
 `mainstay-test` gives each test its own migrated database on the server in `DATABASE_URL`, and a client
 for sending requests to a router. It drops only databases named `<app>_t_…` and `<app>_tpl_…`. Its
-feature `mail` adds a stand-in for a mail server, and `report` shows what an error report would hold.
+feature `mail` adds a stand-in for a mail server, `report` shows what an error report would hold, and
+`google` makes tokens as Google signs them.
 
 [`docs/shared-features.md`](docs/shared-features.md) says how to lay out common tables, and a feature that
 may move here later.
