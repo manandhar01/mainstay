@@ -8,6 +8,8 @@ Nothing an app must do.
   stands in front. The check itself is as before.
 - `docs/shared-features.md`: how apps lay out common tables, and features that may move here later. A
   feature of this crate may now have tables of its own; none has yet.
+- `mainstay-test`: `table::assert_same` checks that an app's table is the one that a feature of this crate
+  works with.
 
 ## 0.2.2 (2026-12-28)
 
