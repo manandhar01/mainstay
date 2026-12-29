@@ -28,6 +28,7 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `server` | `serve`, `workers` |
 | `http` or `server` | `cause`: why something failed, in words safe for a log |
 | `mail` | `mail`: sending through a mail server, and why it failed in words safe for a log |
+| `outbox` | `outbox`: emails that wait to be sent, in a table of its own; turns on `db` and `server` |
 | `report` | `report`: errors and panics sent to a server that speaks Sentry's protocol, without private data |
 | `openapi` | `utoipa` schemas; turns on `http` |
 

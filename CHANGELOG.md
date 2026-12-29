@@ -7,9 +7,12 @@ Nothing an app must do.
 - `health`: the docs name one address for all apps, `GET /api/health`, and say what to ask when a web app
   stands in front. The check itself is as before.
 - `docs/shared-features.md`: how apps lay out common tables, and features that may move here later. A
-  feature of this crate may now have tables of its own; none has yet.
+  feature of this crate may now have tables of its own.
 - `mainstay-test`: `table::assert_same` checks that an app's table is the one that a feature of this crate
   works with.
+- New feature `outbox`: emails wait in a table of its own, `sys_email_outbox`, until they are sent. An app
+  that wants it copies `outbox::SQL` into a migration, queues emails in its transactions, and starts the
+  worker with its own way to send one. The content is wiped once an email is sent or given up.
 
 ## 0.2.2 (2026-12-28)
 

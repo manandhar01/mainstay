@@ -21,6 +21,8 @@ pub mod limit;
 pub mod list;
 #[cfg(feature = "mail")]
 pub mod mail;
+#[cfg(feature = "outbox")]
+pub mod outbox;
 #[cfg(feature = "password")]
 pub mod password;
 pub mod patch;
