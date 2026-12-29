@@ -46,6 +46,9 @@ opt-level = 3
 for sending requests to a router. It drops only databases named `<app>_t_…` and `<app>_tpl_…`. Its
 feature `mail` adds a stand-in for a mail server, and `report` shows what an error report would hold.
 
+[`docs/shared-features.md`](docs/shared-features.md) says how to lay out common tables, and a feature that
+may move here later.
+
 ## Work on it
 
 `scripts/check.sh` runs everything CI does. It needs a Postgres whose user may create databases: the
