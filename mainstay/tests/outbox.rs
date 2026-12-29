@@ -322,6 +322,98 @@ async fn taken_but_not_sent_comes_again() {
     assert_eq!(done, pass(1, 0, 0));
 }
 
+/// Those that end without a word: the app was killed, or `send` panicked.
+#[tokio::test]
+async fn tries_that_never_ended_count_too() {
+    let (_db, pool) = database().await;
+    let id = queue(&pool).await;
+    let schedule = Schedule {
+        attempts: 2,
+        ..Schedule::default()
+    };
+    let (outbox, stop) = (Outbox::new(pool.clone(), schedule), Stop::new());
+    for _ in 0..2 {
+        let cut_off = outbox.send_due(&stop, async |_: Due| pending().await);
+        timeout(Duration::from_millis(500), cut_off)
+            .await
+            .unwrap_err();
+        // The last one may still be going on.
+        let done = outbox.send_due(&stop, works).await.unwrap();
+        assert_eq!(done, Pass::default());
+        make_due(&pool).await;
+    }
+    let done = outbox.send_due(&stop, works).await.unwrap();
+    assert_eq!(done, pass(0, 0, 1));
+    assert!(is(&pool, id, GIVEN_UP).await);
+}
+
+#[tokio::test]
+async fn words_that_postgres_refuses_are_kept_without_them() {
+    let (_db, pool) = database().await;
+    let id = queue(&pool).await;
+    let send = async |_: Due| {
+        Err(NotSent {
+            own_words: "550\0 no".into(),
+            ..refused(false)
+        })
+    };
+    outbox(&pool).send_due(&Stop::new(), send).await.unwrap();
+    assert!(is(&pool, id, GIVEN_UP).await && is(&pool, id, "last_error = '550 no'").await);
+}
+
+/// The mail server is back.
+#[tokio::test]
+async fn retry_failed_makes_only_failed_emails_due() {
+    let (_db, pool) = database().await;
+    let outbox = outbox(&pool);
+    let day = Duration::from_secs(24 * 3600);
+    let (failed, old) = (queue(&pool).await, queue(&pool).await);
+    outbox.send_due(&Stop::new(), fails).await.unwrap();
+    let ages =
+        format!("created_at = now() - make_interval(days => CASE id WHEN {old} THEN 2 ELSE 0 END)");
+    set(&pool, &ages).await;
+    let fresh = queue(&pool).await;
+    assert_eq!(outbox.retry_failed(day).await.unwrap(), 1);
+    // An extra try: a server that comes and goes doesn't use them up.
+    let due = "next_attempt_at <= now() AND attempts = 0";
+    assert!(is(&pool, failed, due).await);
+    assert!(is(&pool, old, "next_attempt_at > now() AND attempts = 1").await);
+    assert!(is(&pool, fresh, due).await);
+}
+
+#[tokio::test]
+async fn retry_failed_leaves_one_that_is_being_sent() {
+    let (_db, pool) = database().await;
+    let id = queue(&pool).await;
+    let outbox = outbox(&pool);
+    let stop = Stop::new();
+    outbox.send_due(&stop, fails).await.unwrap();
+    make_due(&pool).await;
+    let send = async |_: Due| {
+        let day = Duration::from_secs(24 * 3600);
+        assert_eq!(outbox.retry_failed(day).await.unwrap(), 0);
+        let done = outbox.send_due(&stop, works).await.unwrap();
+        assert_eq!(done, Pass::default());
+        Err(refused(false))
+    };
+    outbox.send_due(&stop, send).await.unwrap();
+    assert!(is(&pool, id, GIVEN_UP).await);
+}
+
+#[tokio::test]
+async fn an_open_withdrawal_holds_up_nobody_else() {
+    let (_db, pool) = database().await;
+    let expired = queue_as(&pool, "code", TO, Some(Duration::ZERO)).await;
+    let other = queue_as(&pool, "code", "you@example.com", None).await;
+    let mut tx = pool.begin().await.unwrap();
+    outbox::withdraw(&mut tx, None, TO).await.unwrap();
+    let (outbox, stop) = (outbox(&pool), Stop::new());
+    let done = timeout(Duration::from_secs(3), outbox.send_due(&stop, works)).await;
+    assert_eq!(done.expect("not held up").unwrap(), pass(1, 0, 0));
+    tx.commit().await.unwrap();
+    assert!(is(&pool, other, SENT).await && is(&pool, expired, GIVEN_UP).await);
+}
+
 #[tokio::test]
 async fn stop_ends_the_pass() {
     let (_db, pool) = database().await;

@@ -14,7 +14,8 @@ CREATE TABLE sys_email_outbox (
     expires_at      TIMESTAMPTZ,
     sent_at         TIMESTAMPTZ,
     gave_up_at      TIMESTAMPTZ,
-    -- Can hold what a mail server said, and with it an address.
+    -- Why the last try failed; null during a try. Can hold what a mail server said, and with it
+    -- an address.
     last_error      TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- The content is there exactly as long as the email waits.

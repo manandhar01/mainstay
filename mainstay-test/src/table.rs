@@ -8,8 +8,9 @@ const EXPECTED: &str = "mainstay_expected";
 /// Compares `table` in the schema `public` with the one that `sql` makes, such as
 /// `mainstay::outbox::SQL`. Run it in a test on the app's migrated database.
 ///
-/// Compared are each column's name, type and nullability, the constraints and the indexes. The
-/// order of the columns, their defaults and the names of constraints and indexes may differ,
+/// Compared are each column's name, type, nullability and whether it has a default, the
+/// constraints and the indexes. The order of the columns, how a default is written (`BIGSERIAL` or
+/// an identity) and the names of constraints and indexes may differ,
 /// since a table that was there before may have come about another way.
 ///
 /// # Panics
@@ -51,7 +52,8 @@ async fn describe(conn: &mut PgConnection, schema: &str, table: &str) -> Vec<Str
         "WITH t AS (SELECT c.oid FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace \
                     WHERE s.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p')) \
          SELECT concat('column ', a.attname, ' ', format_type(a.atttypid, a.atttypmod), \
-                       CASE WHEN a.attnotnull THEN ' NOT NULL' END) \
+                       CASE WHEN a.attnotnull THEN ' NOT NULL' END, \
+                       CASE WHEN a.atthasdef OR a.attidentity <> '' THEN ', with a default' END) \
          FROM pg_attribute a JOIN t ON t.oid = a.attrelid WHERE a.attnum > 0 AND NOT a.attisdropped \
          UNION ALL \
          SELECT concat('constraint ', pg_get_constraintdef(k.oid)) \

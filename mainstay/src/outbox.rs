@@ -221,7 +221,7 @@ impl Outbox {
     {
         let mut pass = Pass::default();
         while !stop.is_stopped() {
-            pass.gave_up += self.give_up_expired().await?;
+            pass.gave_up += self.give_up_over().await?;
             let Some((due, limit)) = self.take().await? else {
                 break;
             };
@@ -260,25 +260,42 @@ impl Outbox {
         Ok(pass)
     }
 
-    async fn give_up_expired(&self) -> sqlx::Result<usize> {
-        let done = sqlx::query(
-            "UPDATE sys_email_outbox SET gave_up_at = now(), payload = NULL, \
-             last_error = 'expired before it was sent' \
-             WHERE sent_at IS NULL AND gave_up_at IS NULL AND expires_at <= now()",
+    /// Gives up what expired, and what is due again after its last try: that one ended without a
+    /// word, because the app was stopped or `send` panicked. Leaves out rows that somebody holds.
+    async fn give_up_over(&self) -> sqlx::Result<usize> {
+        let over: Vec<bool> = sqlx::query_scalar(
+            "WITH over AS (SELECT id, COALESCE(expires_at <= now(), false) AS expired \
+                 FROM sys_email_outbox WHERE sent_at IS NULL AND gave_up_at IS NULL \
+                 AND (expires_at <= now() OR (attempts >= $1 AND next_attempt_at <= now())) \
+                 FOR UPDATE SKIP LOCKED) \
+             UPDATE sys_email_outbox o SET gave_up_at = now(), payload = NULL, \
+                 last_error = CASE WHEN over.expired THEN 'expired before it was sent' \
+                     ELSE 'the last try never ended' END \
+             FROM over WHERE o.id = over.id RETURNING over.expired",
         )
-        .execute(&self.db)
+        .bind(self.schedule.attempts)
+        .fetch_all(&self.db)
         .await?;
-        let count = done.rows_affected() as usize;
-        if count > 0 {
-            tracing::warn!(count, "emails expired before they were sent");
+        let expired = over.iter().filter(|expired| **expired).count();
+        let cut_off = over.len() - expired;
+        if expired > 0 {
+            tracing::warn!(count = expired, "emails expired before they were sent");
         }
-        Ok(count)
+        if cut_off > 0 {
+            tracing::error!(
+                count = cut_off,
+                "emails given up: their last try never ended"
+            );
+        }
+        Ok(over.len())
     }
 
     /// The next email that is due, and how long its send may take.
     ///
     /// Only ever one: it is this sender's until the next try is due, and in a batch that time would
     /// run out for the later ones before their turn. No connection is held during the send.
+    ///
+    /// Without `last_error` as long as it is being sent, which `retry_failed` goes by.
     async fn take(&self) -> sqlx::Result<Option<(Due, Duration)>> {
         // With the seconds until it expires.
         type Taken = (i64, String, String, Value, i32, Option<f64>);
@@ -289,7 +306,7 @@ impl Outbox {
             .map(Duration::as_secs_f64)
             .collect();
         let taken: Option<Taken> = sqlx::query_as(
-            "UPDATE sys_email_outbox o SET attempts = o.attempts + 1, \
+            "UPDATE sys_email_outbox o SET attempts = o.attempts + 1, last_error = NULL, \
              next_attempt_at = now() + make_interval( \
                  secs => ($1::float8[])[LEAST(o.attempts + 1, cardinality($1::float8[]))]) \
              WHERE o.id = (SELECT id FROM sys_email_outbox \
@@ -337,11 +354,31 @@ impl Outbox {
         )
         .bind(id)
         .bind(attempts)
-        .bind(why)
+        // The one character that Postgres refuses in a text.
+        .bind(why.replace('\0', ""))
         .bind(give_up)
         .execute(&self.db)
         .await?;
         Ok(())
+    }
+
+    /// Makes what failed due now and wakes the worker, for when the mail server is back. Only emails
+    /// queued `within` that time, such as a day, so that each is given up in the end: it is an
+    /// extra try. One that is being sent stays with its sender. Returns how many.
+    ///
+    /// Don't do this with SQL of your own: `attempts` and `next_attempt_at` say whose an email is.
+    pub async fn retry_failed(&self, within: Duration) -> sqlx::Result<u64> {
+        let done = sqlx::query(
+            "UPDATE sys_email_outbox \
+             SET next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0) \
+             WHERE sent_at IS NULL AND gave_up_at IS NULL AND last_error IS NOT NULL \
+             AND created_at > now() - make_interval(secs => $1)",
+        )
+        .bind(within.as_secs_f64())
+        .execute(&self.db)
+        .await?;
+        self.wake();
+        Ok(done.rows_affected())
     }
 
     /// Deletes the rows of emails that were sent or given up longer ago than the schedule keeps

@@ -143,11 +143,14 @@ impl Once {
     }
 
     /// Keeps the answer for the repeats, before the commit.
+    ///
+    /// It is an error without a [`Once::claim`] before it in the same transaction: a repeat would
+    /// be saved again.
     pub async fn keep(&self, conn: &mut PgConnection, answer: &Answer) -> sqlx::Result<()> {
         let Some(sent) = &self.0 else {
             return Ok(());
         };
-        sqlx::query(
+        let kept = sqlx::query(
             "UPDATE sys_saved_requests SET status = $3, response = $4 \
              WHERE user_id = $1 AND key_hash = $2",
         )
@@ -157,11 +160,17 @@ impl Once {
         .bind(&answer.response)
         .execute(conn)
         .await?;
+        if kept.rows_affected() == 0 {
+            let why = "an answer to keep, but no claim before it";
+            return Err(sqlx::Error::InvalidArgument(why.into()));
+        }
         Ok(())
     }
 
     /// What this key has saved, without claiming it. For a save that is refused: perhaps it is only
     /// because the same one went through just before, such as a sale of what is now sold.
+    ///
+    /// Only after the rollback: in the transaction that claimed, it would find that claim.
     pub async fn earlier(&self, conn: &mut PgConnection) -> sqlx::Result<Option<Earlier>> {
         let Some(sent) = &self.0 else {
             return Ok(None);
