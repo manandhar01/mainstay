@@ -19,6 +19,7 @@ mail = ["dep:anyhow", "dep:lettre", "dep:rustls", "dep:tokio", "dep:tracing"]
 report = ["dep:rustls", "dep:sentry", "dep:tracing", "dep:tracing-subscriber", "rustls/ring", "rustls/std"]
 outbox = ["db", "server", "sqlx/json"]
 save-once = ["db", "sqlx/json"]
+codes = ["db"]
 openapi = ["http", "dep:utoipa"]
 
 [dependencies]
@@ -70,6 +71,10 @@ required-features = ["db", "password", "server"]
 [[test]]
 name = "cause"
 required-features = ["db", "server"]
+
+[[test]]
+name = "codes"
+required-features = ["codes"]
 
 [[test]]
 name = "health"

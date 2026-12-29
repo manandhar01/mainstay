@@ -5,6 +5,8 @@
 pub mod cause;
 #[cfg(feature = "http")]
 pub mod client_ip;
+#[cfg(feature = "codes")]
+pub mod codes;
 pub mod config;
 #[cfg(feature = "http")]
 pub mod cookie;
