@@ -9,6 +9,8 @@ repository.workspace = true
 
 [features]
 default = []
+# Tokens as Google signs them.
+google = ["dep:jsonwebtoken"]
 # The stand-in mail server.
 mail = ["dep:base64", "dep:tokio-rustls"]
 # The error reports that would have been sent.
@@ -20,6 +22,7 @@ base64 = { workspace = true, optional = true }
 dotenvy.workspace = true
 hex.workspace = true
 http-body-util.workspace = true
+jsonwebtoken = { workspace = true, optional = true }
 mainstay = { path = "../mainstay", optional = true }
 serde_json.workspace = true
 sha2.workspace = true

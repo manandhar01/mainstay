@@ -20,6 +20,7 @@ report = ["dep:rustls", "dep:sentry", "dep:tracing", "dep:tracing-subscriber", "
 outbox = ["db", "server", "sqlx/json"]
 save-once = ["db", "sqlx/json"]
 codes = ["db"]
+google = ["dep:jsonwebtoken", "dep:reqwest", "dep:rustls", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:webpki-roots", "rustls/ring", "rustls/std"]
 openapi = ["http", "dep:utoipa"]
 
 [dependencies]
@@ -36,7 +37,9 @@ axum = { workspace = true, optional = true }
 bcrypt = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
+jsonwebtoken = { workspace = true, optional = true }
 lettre = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 sentry = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -49,11 +52,14 @@ tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 utoipa = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
 
 [dev-dependencies]
+axum.workspace = true
+jsonwebtoken.workspace = true
 thiserror.workspace = true
 tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
-mainstay-test = { path = "../mainstay-test", features = ["mail", "report"] }
+mainstay-test = { path = "../mainstay-test", features = ["google", "mail", "report"] }
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 anyhow.workspace = true
 tempfile = "3"
@@ -75,6 +81,10 @@ required-features = ["db", "server"]
 [[test]]
 name = "codes"
 required-features = ["codes"]
+
+[[test]]
+name = "google"
+required-features = ["google"]
 
 [[test]]
 name = "health"
