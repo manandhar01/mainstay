@@ -6,7 +6,8 @@ Shared parts for self-hosted axum and Postgres apps. How the parts fit together:
 ## Rules
 
 1. A part goes in only when two apps need it.
-2. It never sees an app's state, tables or settings struct. It takes plain values or a pool.
+2. It never sees an app's state, tables or settings struct. It takes plain values or a pool. A feature
+   may have tables of its own: `docs/shared-features.md`.
 3. Nothing runs a migration, starts a worker or sets up logging by itself. The app calls it.
 4. A bug fixed here gets a test here, seen failing first.
 5. Nothing private goes in: no host names, addresses, or details of how an app is set up. This

@@ -6,6 +6,8 @@ Nothing an app must do.
 
 - `health`: the docs name one address for all apps, `GET /api/health`, and say what to ask when a web app
   stands in front. The check itself is as before.
+- `docs/shared-features.md`: how apps lay out common tables, and features that may move here later. A
+  feature of this crate may now have tables of its own; none has yet.
 
 ## 0.2.2 (2026-12-28)
 
