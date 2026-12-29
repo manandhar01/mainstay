@@ -62,7 +62,8 @@ Each has these columns under these names, and the app adds what it needs.
 |---|---|
 | `sys_users` | `id`, `password_hash` (null: no password), `created_at` |
 | | if the app has them: `username`, `email`, `email_verified_at`, `is_active`, `role_id`, `last_login_at`, `google_sub`, `google_email`, `updated_at`, `deleted_at` |
-| `sys_sessions` | `id`, `user_id`, `token_hash`, `created_at`, `last_seen_at`, `expires_at`, `user_agent`, `ip` |
+| `sys_sessions` | `id`, `user_id`, `token_hash`, `created_at`, `expires_at` |
+| | if the app records them: `last_seen_at`, `user_agent`, `ip` |
 | `sys_refresh_tokens` | `id`, `user_id`, `session_id`, `token_hash`, `created_at`, `expires_at`, `revoked_at`, `replaced_by` |
 | `sys_password_resets` | `id`, `user_id`, `token_hash`, `created_at`, `expires_at`, `used_at` |
 | `sys_notifications` | `id`, `user_id`, `title`, `body`, `created_at`, `read_at` |
