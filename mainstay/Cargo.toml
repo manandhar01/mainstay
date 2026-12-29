@@ -18,6 +18,7 @@ server = ["dep:anyhow", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", 
 mail = ["dep:anyhow", "dep:lettre", "dep:rustls", "dep:tokio", "dep:tracing"]
 report = ["dep:rustls", "dep:sentry", "dep:tracing", "dep:tracing-subscriber", "rustls/ring", "rustls/std"]
 outbox = ["db", "server", "sqlx/json"]
+save-once = ["db", "sqlx/json"]
 openapi = ["http", "dep:utoipa"]
 
 [dependencies]
@@ -97,6 +98,10 @@ required-features = ["report"]
 [[test]]
 name = "report_tls"
 required-features = ["report"]
+
+[[test]]
+name = "save_once"
+required-features = ["save-once"]
 
 [[test]]
 name = "serve"

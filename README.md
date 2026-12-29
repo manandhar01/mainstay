@@ -30,6 +30,7 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `mail` | `mail`: sending through a mail server, and why it failed in words safe for a log |
 | `outbox` | `outbox`: emails that wait to be sent, in a table of its own; turns on `db` and `server` |
 | `report` | `report`: errors and panics sent to a server that speaks Sentry's protocol, without private data |
+| `save-once` | `save_once`: a save that is sent twice is recorded once, in a table of its own; turns on `db` |
 | `openapi` | `utoipa` schemas; turns on `http` |
 
 An app that sets profiles for its own build should keep `argon2` and `blake2` optimised in `dev`, or
