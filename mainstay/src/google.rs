@@ -12,6 +12,9 @@
 //!   [`Person::email_is_googles`]. Otherwise the person signs in another way first.
 //! - The page makes up a `state` and a `nonce` for each trip and checks them on the way back.
 //!   Without that, somebody could be signed in to another person's account without noticing.
+//!
+//! An app that names `jsonwebtoken` 12 itself must not turn on its feature `aws_lc_rs`: with two ways
+//! to check a signature, it panics.
 
 use std::{
     sync::Arc,
@@ -26,7 +29,7 @@ use jsonwebtoken::{
 use rustls::{ClientConfig, RootCertStore, crypto::ring};
 use serde::Deserialize;
 use serde_json::Value;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 const KEYS_URL: &str = "https://www.googleapis.com/oauth2/v3/certs";
 const ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
@@ -51,8 +54,9 @@ pub struct Person {
     pub sub: String,
     /// Lowercase. Google has checked at some time that it is this person's.
     pub email: String,
-    /// Whether Google runs this address: `@gmail.com`, or the domain of a Workspace. Any other,
-    /// Google checked once, and it may be somebody else's by now.
+    /// Whether Google runs this address: `@gmail.com`, or the domain of a Workspace, where it is
+    /// whoever the domain's owner gives it to. Any other, Google checked once, and it may be
+    /// somebody else's by now.
     pub email_is_googles: bool,
     pub name: Option<String>,
 }
@@ -70,7 +74,7 @@ pub enum NotVerified {
 
 enum Keys {
     Fixed(JwkSet),
-    Fetched(Fetched),
+    Fetched(Arc<Fetched>),
 }
 
 struct Fetched {
@@ -78,14 +82,14 @@ struct Fetched {
     ask_every: Duration,
     http: reqwest::Client,
     known: RwLock<Known>,
+    /// Whether or not there was an answer.
+    asked_at: Mutex<Option<Instant>>,
 }
 
 #[derive(Default)]
 struct Known {
     keys: Option<JwkSet>,
     fresh_until: Option<Instant>,
-    /// Whether or not there was an answer.
-    asked_at: Option<Instant>,
 }
 
 #[derive(Deserialize)]
@@ -113,12 +117,13 @@ impl Google {
         }
         Some(Self {
             client_id: client_id.into(),
-            keys: Keys::Fetched(Fetched {
+            keys: Keys::Fetched(Arc::new(Fetched {
                 url: url.into(),
                 ask_every,
                 http: http_client(),
                 known: RwLock::default(),
-            }),
+                asked_at: Mutex::default(),
+            })),
         })
     }
 
@@ -191,7 +196,7 @@ fn is_googles(email: &str, workspace: Option<&str>) -> bool {
 impl Fetched {
     /// Google changes its keys now and then: they are fetched again when their time is over, and
     /// when a token names one that isn't known. If that fails, those from before go on working.
-    async fn find(&self, kid: &str) -> Result<Option<Jwk>, NotVerified> {
+    async fn find(self: &Arc<Self>, kid: &str) -> Result<Option<Jwk>, NotVerified> {
         {
             let known = self.known.read().await;
             if known.fresh_until.is_some_and(|t| Instant::now() < t)
@@ -200,21 +205,36 @@ impl Fetched {
                 return Ok(Some(key.clone()));
             }
         }
-        let mut known = self.known.write().await;
-        // Another request may have asked while this one waited.
-        if known.asked_at.is_none_or(|t| t.elapsed() >= self.ask_every) {
-            known.asked_at = Some(Instant::now());
-            match self.fetch().await {
-                Ok((keys, fresh_for)) => {
-                    known.keys = Some(keys);
-                    known.fresh_until = Instant::now().checked_add(fresh_for);
-                }
-                Err(why) => tracing::warn!(why, "Google's keys couldn't be fetched"),
-            }
+        // On its own: a visitor who hangs up would stop it halfway, and it counts as asked.
+        let asking = self.clone();
+        if tokio::spawn(async move { asking.ask().await })
+            .await
+            .is_err()
+        {
+            tracing::error!("fetching Google's keys broke off");
         }
-        match &known.keys {
+        match &self.known.read().await.keys {
             Some(keys) => Ok(keys.find(kid).cloned()),
             None => Err(NotVerified::NoKeys),
+        }
+    }
+
+    /// Fetches the keys, unless that was done a short time ago.
+    async fn ask(&self) {
+        // Held during the fetch, so those who come meanwhile wait for the same answer.
+        let mut asked_at = self.asked_at.lock().await;
+        if asked_at.is_some_and(|t| t.elapsed() < self.ask_every) {
+            return;
+        }
+        *asked_at = Some(Instant::now());
+        match self.fetch().await {
+            Ok((keys, fresh_for)) => {
+                *self.known.write().await = Known {
+                    keys: Some(keys),
+                    fresh_until: Instant::now().checked_add(fresh_for),
+                };
+            }
+            Err(why) => tracing::warn!(why, "Google's keys couldn't be fetched"),
         }
     }
 
@@ -321,6 +341,7 @@ mod tests {
     struct Server {
         asked: AtomicUsize,
         failing: AtomicBool,
+        slow: AtomicBool,
     }
 
     /// `path`: `/<max-age>`, or one of the bad answers.
@@ -332,6 +353,9 @@ mod tests {
                 let state = state.clone();
                 async move {
                     state.asked.fetch_add(1, SeqCst);
+                    if state.slow.load(SeqCst) {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
                     if state.failing.load(SeqCst) {
                         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                     }
@@ -441,6 +465,35 @@ mod tests {
         }
         assert!(all.join_all().await.into_iter().all(|ok| ok));
         assert_eq!(server.asked.load(SeqCst), 1);
+    }
+
+    /// The web server drops a request whose visitor hangs up.
+    #[tokio::test]
+    async fn a_visitor_who_hangs_up_doesnt_stop_the_keys() {
+        let good = token(CLIENT, json!({}));
+        let (server, google) = start("/3600", MINUTE).await;
+        server.slow.store(true, SeqCst);
+        let hung_up = tokio::time::timeout(Duration::from_millis(200), google.verify(&good)).await;
+        assert!(hung_up.is_err());
+        assert!(google.verify(&good).await.is_ok());
+        assert_eq!(server.asked.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_holds_up_nobody_whose_key_is_known() {
+        let good = token(CLIENT, json!({}));
+        let (server, google) = start("/3600", Duration::ZERO).await;
+        assert!(google.verify(&good).await.is_ok());
+        server.slow.store(true, SeqCst);
+        let google = Arc::new(google);
+        let asking = google.clone();
+        let made_up = tokio::spawn(async move { error(&asking, &made_up("new")).await });
+        while server.asked.load(SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let known = tokio::time::timeout(Duration::from_millis(500), google.verify(&good)).await;
+        assert!(known.expect("held up").is_ok());
+        made_up.await.unwrap();
     }
 
     #[test]

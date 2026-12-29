@@ -85,19 +85,23 @@ The same in every app, so that people have one thing to know. mainstay has the p
 
 - **An email and a password.** A username, where there is one, is only the name that is shown.
 - **An email counts once a code sent to it was right.** Until then it opens nothing and connects nothing.
-- **A forgotten password** takes a code by email. An address without an account gets the same answer, and
-  as fast. A new password ends every session and removes the link to a Google account, in case somebody else
+  The address of a new account made with Google counts at once if Google runs it.
+- **A forgotten password** takes a code by email. An address without an account gets the same answers, and
+  as fast, both when it asks and when it types a code. A new password ends every session and removes the link to a Google account, in case somebody else
   added it. An ordinary change of password, with the old one, keeps the link.
 - **Codes and passwords are tried only so often** from one address: a code allows five tries, but anybody can
-  ask for one for many accounts.
+  ask for one for many accounts. Anybody can also use up somebody's tries, so signing in with the password or
+  with Google never depends on a code.
 - **Google is one more way in**, never the only one that an app offers. The account is found by
   `google_sub`. If none has it, the account whose own confirmed email it is gets connected, but only if Google
-  runs that address (`Person::email_is_googles`) and the account has no other Google link.
+  runs that address (`Person::email_is_googles`). If that account has another Google link, the person is signed
+  in and the link stays.
 - **Connecting any other Google account**, or a second way in of any kind, asks for the current password, and
   the person is told by email.
 - **Google makes no account** where people can't sign up by themselves, except with an invite.
 - **The last way in can't be removed:** an account keeps a password or a Google link.
-- **An app that the others are repaired with** needs nothing outside itself to sign in, so it has no Google.
+- **An app that must work when everything else is down** needs nothing outside itself to sign in, so it has no
+  Google.
 
 ## Moving a feature into mainstay
 

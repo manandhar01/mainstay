@@ -9,8 +9,8 @@ Nothing an app must do.
   of its own, `sys_email_codes`. An app that wants it copies `codes::SQL` into a migration, sends the code
   that `codes::make` gives, and calls `codes::purge` now and then.
 - New feature `google`: checks the token that Google gives a web page after somebody signed in, and says who
-  it was. It also says whether Google runs the address itself: only then can't it have passed to somebody else
-  since. Finding or making the account, and signing in, stay with the app.
+  it was. It also says whether Google runs the address itself. Any other address may have passed to somebody
+  else since Google checked it. Finding or making the account, and signing in, stay with the app.
 - `mainstay-test`: new feature `google` makes such tokens for an app's tests.
 - `docs/shared-features.md`: how people sign in, the same in every app.
 
