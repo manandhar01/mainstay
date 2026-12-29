@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Nothing an app must do.
+
+- New feature `codes`: one-time codes that an app sends by email, for a forgotten password or to confirm an
+  address, also for somebody without an account yet. Six digits, 15 minutes, five tries. They are in a table
+  of its own, `sys_email_codes`. An app that wants it copies `codes::SQL` into a migration, sends the code
+  that `codes::make` gives, and calls `codes::purge` now and then.
+
 ## 0.2.5 (2026-12-29)
 
 Nothing an app must do.
