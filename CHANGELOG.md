@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.6 (2026-12-29)
 
 Nothing an app must do.
 
@@ -12,6 +12,7 @@ Nothing an app must do.
   it was. It also says whether Google runs the address itself: only then can't it have passed to somebody else
   since. Finding or making the account, and signing in, stay with the app.
 - `mainstay-test`: new feature `google` makes such tokens for an app's tests.
+- `docs/shared-features.md`: how people sign in, the same in every app.
 
 ## 0.2.5 (2026-12-29)
 
