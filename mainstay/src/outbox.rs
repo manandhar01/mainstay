@@ -80,6 +80,20 @@ pub async fn forget(conn: &mut PgConnection, to: &str) -> sqlx::Result<u64> {
     Ok(done.rows_affected())
 }
 
+/// As [`forget`], but only what was queued longer ago than `age`: for an address that the account
+/// had until then, and that may be somebody else's now.
+pub async fn forget_older(conn: &mut PgConnection, to: &str, age: Duration) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "DELETE FROM sys_email_outbox WHERE lower(to_address) = lower($1) \
+         AND created_at < now() - make_interval(secs => $2)",
+    )
+    .bind(to)
+    .bind(age.as_secs_f64())
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// An email whose turn it is. It has no `Debug`, since it holds the address and the content.
 pub struct Due {
     pub id: i64,
