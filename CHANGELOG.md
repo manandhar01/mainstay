@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-29)
 
-Nothing an app must do.
+Nothing an app must do, and nothing changes for one that turns on neither `outbox` nor `save-once`.
 
 - `health`: the docs name one address for all apps, `GET /api/health`, and say what to ask when a web app
   stands in front. The check itself is as before.

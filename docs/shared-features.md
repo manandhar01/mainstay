@@ -43,31 +43,14 @@ column on it.
 ### Tables that come with mainstay
 
 mainstay holds the SQL and the code. The app copies the SQL into a migration of its own and never edits
-it. A later change to the table is a new SQL file, named in the changelog of a `0.x.0` release.
-`mainstay-test` gets a check that an app's table is the one its version of mainstay expects.
+it. A later change to the table is a new SQL file, named in the changelog of a `0.x.0` release. A test in
+the app calls `mainstay_test::table::assert_same`, which fails if the table isn't the one its version of
+mainstay works with.
 
-**`sys_email_outbox`**: emails to send, tried again when it fails.
-
-| Column | |
-|---|---|
-| `id`, `created_at` | |
-| `kind` | the app's own word for the email; no `CHECK` |
-| `to_address` | |
-| `payload` JSONB | what the app needs to send it; emptied once sent or given up, so no code stays behind |
-| `attempts`, `next_attempt_at` | |
-| `expires_at` | null when it never expires |
-| `sent_at`, `gave_up_at`, `last_error` | |
-
-**`sys_saved_requests`**: a save sent twice is recorded once.
-
-| Column | |
-|---|---|
-| `id`, `created_at`, `user_id` | |
-| `key_hash` | unique for each user |
-| `content_hash` | the same key with other content is refused |
-| `status`, `response` | the first answer, given again to a repeat |
-
-The row is written in the transaction that adds the record, so there is never one without the other.
+| Table | Feature | What it is for |
+|---|---|---|
+| [`sys_email_outbox`](../mainstay/sql/sys_email_outbox.sql) | `outbox` | emails that wait to be sent, tried again when it fails |
+| [`sys_saved_requests`](../mainstay/sql/sys_saved_requests.sql) | `save-once` | a save that is sent twice is recorded once |
 
 ### Tables with a common layout and the app's own code
 
