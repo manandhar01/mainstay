@@ -458,6 +458,24 @@ async fn forget_ignores_capitals() {
 }
 
 #[tokio::test]
+async fn forget_older_spares_the_newer() {
+    let (_db, pool) = database().await;
+    queue(&pool).await;
+    set(&pool, "created_at = now() - interval '3 days'").await;
+    let newer = queue(&pool).await;
+    let hour = format!(
+        "created_at = CASE WHEN id = {newer} THEN now() - interval '1 hour' ELSE created_at END"
+    );
+    set(&pool, &hour).await;
+    let other = queue_as(&pool, "code", "you@example.com", None).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let day = Duration::from_secs(24 * 3600);
+    let count = outbox::forget_older(&mut conn, "ME@example.com", day).await;
+    assert_eq!(count.unwrap(), 1);
+    assert!(is(&pool, newer, WAITS).await && is(&pool, other, WAITS).await);
+}
+
+#[tokio::test]
 async fn purge_spares_the_waiting() {
     let (_db, pool) = database().await;
     let old = queue(&pool).await;

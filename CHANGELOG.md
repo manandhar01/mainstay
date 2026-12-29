@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.5 (2026-12-29)
+
+Nothing an app must do.
+
+- `save_once::Key::hash`: the hash of the key, for what must work again with the same key but isn't a saved
+  record.
+- `outbox::forget_older`: as `forget`, but only emails queued longer ago than a given time, for an address
+  that an account had earlier.
+
 ## 0.2.4 (2026-12-29)
 
 Nothing an app must do.

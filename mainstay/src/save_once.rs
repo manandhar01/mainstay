@@ -64,6 +64,12 @@ impl<S: Send + Sync> FromRequestParts<S> for Key {
 }
 
 impl Key {
+    /// The key's SHA-256 in hex, as a table may have it: for what must work again with the same key
+    /// but isn't a saved record, such as a new pair of tokens.
+    pub fn hash(&self) -> Option<String> {
+        self.0.as_deref().map(token::hash_hex)
+    }
+
     /// `what` says what is saved and where, such as the kind of record. `sent` is everything that
     /// makes it the same record.
     pub fn of(self, user_id: i64, what: &str, sent: &impl Serialize) -> serde_json::Result<Once> {

@@ -101,12 +101,25 @@ async fn count(db: &PgPool, table: &'static str) -> i64 {
 }
 
 /// As the extractor gives it.
-async fn once(user: i64, key: &str, what: &str, sent: &Value) -> Once {
+async fn key(key: Option<&str>) -> Key {
     use axum::extract::FromRequestParts;
-    let request = Request::get("/").header("idempotency-key", key);
+    let mut request = Request::get("/");
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
     let (mut parts, ()) = request.body(()).unwrap().into_parts();
-    let key = Key::from_request_parts(&mut parts, &()).await.ok().unwrap();
-    key.of(user, what, sent).unwrap()
+    Key::from_request_parts(&mut parts, &()).await.ok().unwrap()
+}
+
+async fn once(user: i64, sent_with: &str, what: &str, sent: &Value) -> Once {
+    key(Some(sent_with)).await.of(user, what, sent).unwrap()
+}
+
+#[tokio::test]
+async fn a_key_tells_its_hash() {
+    let hash = mainstay::token::hash_hex(KEY);
+    assert_eq!(key(Some(KEY)).await.hash(), Some(hash));
+    assert_eq!(key(None).await.hash(), None);
 }
 
 #[tokio::test]
