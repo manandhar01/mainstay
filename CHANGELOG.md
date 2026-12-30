@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Nothing an app must do.
+
+- Fixed: `Outbox::retry_failed` passed over an email whose try was cut off, as by a restart, so after several
+  failures it could wait up to 12 hours although the mail server was back. Such a try now counts as failed
+  once the shortest gap has passed since it began, with `the try never ended` in `last_error`.
+
 ## 0.2.7 (2026-12-30)
 
 Nothing an app must do.

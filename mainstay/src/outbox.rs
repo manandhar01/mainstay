@@ -233,6 +233,7 @@ impl Outbox {
         F: Fn(Due) -> Fut,
         Fut: Future<Output = Result<(), NotSent>>,
     {
+        self.mark_cut_off().await?;
         let mut pass = Pass::default();
         while !stop.is_stopped() {
             pass.gave_up += self.give_up_over().await?;
@@ -274,6 +275,40 @@ impl Outbox {
         Ok(pass)
     }
 
+    /// Marks tries as failed that ended without a word, because the app was stopped or `send`
+    /// panicked, so that [`Outbox::retry_failed`] finds them. When they come again stays as it was.
+    ///
+    /// A try is over once the shortest gap has passed since it began: a send is shorter than that.
+    /// What is due already is left to whoever takes it. Leaves out rows that somebody holds.
+    async fn mark_cut_off(&self) -> sqlx::Result<()> {
+        let shortest = self.schedule.gaps.iter().min().copied().unwrap_or_default();
+        let done = sqlx::query(
+            "UPDATE sys_email_outbox SET last_error = 'the try never ended' \
+             WHERE id IN (SELECT id FROM sys_email_outbox \
+                 WHERE sent_at IS NULL AND gave_up_at IS NULL \
+                 AND attempts > 0 AND last_error IS NULL AND next_attempt_at > now() \
+                 AND next_attempt_at - make_interval( \
+                     secs => ($1::float8[])[LEAST(attempts, cardinality($1::float8[]))]) \
+                     <= now() - make_interval(secs => $2) \
+                 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(self.gaps())
+        .bind(shortest.as_secs_f64())
+        .execute(&self.db)
+        .await?;
+        let count = done.rows_affected();
+        if count > 0 {
+            tracing::warn!(count, "emails whose try never ended");
+        }
+        Ok(())
+    }
+
+    /// In seconds, for Postgres.
+    fn gaps(&self) -> Vec<f64> {
+        let gaps = self.schedule.gaps.iter();
+        gaps.map(Duration::as_secs_f64).collect()
+    }
+
     /// Gives up what expired, and what is due again after its last try: that one ended without a
     /// word, because the app was stopped or `send` panicked. Leaves out rows that somebody holds.
     async fn give_up_over(&self) -> sqlx::Result<usize> {
@@ -313,12 +348,6 @@ impl Outbox {
     async fn take(&self) -> sqlx::Result<Option<(Due, Duration)>> {
         // With the seconds until it expires.
         type Taken = (i64, String, String, Value, i32, Option<f64>);
-        let gaps: Vec<f64> = self
-            .schedule
-            .gaps
-            .iter()
-            .map(Duration::as_secs_f64)
-            .collect();
         let taken: Option<Taken> = sqlx::query_as(
             "UPDATE sys_email_outbox o SET attempts = o.attempts + 1, last_error = NULL, \
              next_attempt_at = now() + make_interval( \
@@ -329,7 +358,7 @@ impl Outbox {
              RETURNING o.id, o.kind, o.to_address, o.payload, o.attempts, \
                  extract(epoch FROM o.expires_at - now())::float8",
         )
-        .bind(gaps)
+        .bind(self.gaps())
         .fetch_optional(&self.db)
         .await?;
         Ok(taken.map(|(id, kind, to, payload, attempts, left)| {
@@ -378,10 +407,12 @@ impl Outbox {
 
     /// Makes what failed due now and wakes the worker, for when the mail server is back. Only emails
     /// queued `within` that time, such as a day, so that each is given up in the end: it is an
-    /// extra try. One that is being sent stays with its sender. Returns how many.
+    /// extra try. One that is being sent stays with its sender; one whose try was cut off, as by a
+    /// restart, counts as failed once the shortest gap has passed since. Returns how many.
     ///
     /// Don't do this with SQL of your own: `attempts` and `next_attempt_at` say whose an email is.
     pub async fn retry_failed(&self, within: Duration) -> sqlx::Result<u64> {
+        self.mark_cut_off().await?;
         let done = sqlx::query(
             "UPDATE sys_email_outbox \
              SET next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0) \
