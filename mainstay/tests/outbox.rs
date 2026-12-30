@@ -400,6 +400,52 @@ async fn retry_failed_leaves_one_that_is_being_sent() {
     assert!(is(&pool, id, GIVEN_UP).await);
 }
 
+/// An email whose seventh try was cut off, as by a restart, `ago` seconds after it began. The next
+/// one is 12 hours after that beginning.
+async fn cut_off(pool: &PgPool, ago: u32) -> i64 {
+    let id = queue(pool).await;
+    set(pool, "attempts = 6").await;
+    let (outbox, stop) = (outbox(pool), Stop::new());
+    let sending = outbox.send_due(&stop, async |_: Due| pending().await);
+    timeout(Duration::from_millis(500), sending)
+        .await
+        .unwrap_err();
+    let earlier = format!("next_attempt_at = next_attempt_at - interval '{ago} s'");
+    set(pool, &earlier).await;
+    assert!(is(pool, id, "attempts = 7 AND last_error IS NULL").await);
+    id
+}
+
+#[tokio::test]
+async fn retry_failed_takes_a_try_that_was_cut_off() {
+    let (_db, pool) = database().await;
+    let id = cut_off(&pool, 60).await;
+    let day = Duration::from_secs(24 * 3600);
+    assert_eq!(outbox(&pool).retry_failed(day).await.unwrap(), 1);
+    assert!(is(&pool, id, "next_attempt_at <= now() AND attempts = 6").await);
+}
+
+#[tokio::test]
+async fn retry_failed_leaves_a_try_that_may_still_go_on() {
+    let (_db, pool) = database().await;
+    let id = cut_off(&pool, 45).await;
+    let day = Duration::from_secs(24 * 3600);
+    assert_eq!(outbox(&pool).retry_failed(day).await.unwrap(), 0);
+    assert!(is(&pool, id, "attempts = 7 AND last_error IS NULL").await);
+}
+
+#[tokio::test]
+async fn a_pass_marks_a_try_that_was_cut_off_as_failed() {
+    let (_db, pool) = database().await;
+    let id = cut_off(&pool, 60).await;
+    let done = outbox(&pool).send_due(&Stop::new(), works).await.unwrap();
+    // Its next try is still when it was.
+    assert_eq!(done, Pass::default());
+    assert!(is(&pool, id, WAITS).await);
+    assert!(is(&pool, id, "last_error = 'the try never ended'").await);
+    assert!(is(&pool, id, "next_attempt_at > now() + interval '11 hours'").await);
+}
+
 #[tokio::test]
 async fn an_open_withdrawal_holds_up_nobody_else() {
     let (_db, pool) = database().await;
