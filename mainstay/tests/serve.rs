@@ -103,8 +103,13 @@ async fn connections_are_capped() {
     sleep(Duration::from_millis(50)).await;
     assert_eq!(timeout(SOON, ask(addr, "/who")).await.unwrap(), "");
     drop(first);
-    sleep(Duration::from_millis(50)).await;
-    assert!(ask(addr, "/who").await.ends_with("127.0.0.1"));
+    // The server needs a moment to see that it closed, longer on a busy machine.
+    let room = async {
+        while !ask(addr, "/who").await.ends_with("127.0.0.1") {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(SOON, room).await.expect("room for another");
 }
 
 #[tokio::test]
