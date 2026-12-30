@@ -8,10 +8,10 @@ state and tables, and calls what it needs.
 
 ```toml
 [dependencies]
-mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.7", features = ["db", "password", "server"] }
+mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.8", features = ["db", "password", "server"] }
 
 [dev-dependencies]
-mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.7" }
+mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.8" }
 ```
 
 Pin a tag. `0.x.0` may need changes in the app, listed in [CHANGELOG.md](CHANGELOG.md); `0.x.y` never
