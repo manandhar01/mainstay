@@ -8,10 +8,10 @@ state and tables, and calls what it needs.
 
 ```toml
 [dependencies]
-mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.6", features = ["db", "password", "server"] }
+mainstay = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.7", features = ["db", "password", "server"] }
 
 [dev-dependencies]
-mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.6" }
+mainstay-test = { git = "https://github.com/manandhar01/mainstay", tag = "v0.2.7" }
 ```
 
 Pin a tag. `0.x.0` may need changes in the app, listed in [CHANGELOG.md](CHANGELOG.md); `0.x.y` never
@@ -27,7 +27,7 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `db` | `health`, and database errors in `error` and `cause`; turns on `http` |
 | `server` | `serve`, `workers` |
 | `http` or `server` | `cause`: why something failed, in words safe for a log |
-| `mail` | `mail`: sending through a mail server, and why it failed in words safe for a log |
+| `mail` | `mail`: sending through a mail server and a backup, their settings, and why it failed in words safe for a log |
 | `outbox` | `outbox`: emails that wait to be sent, in a table of its own; turns on `db` and `server` |
 | `report` | `report`: errors and panics sent to a server that speaks Sentry's protocol, without private data |
 | `save-once` | `save_once`: a save that is sent twice is recorded once, in a table of its own; turns on `db` |

@@ -94,6 +94,15 @@ pub enum SettingsError {
     },
     #[error("{0} isn't an email address, such as App <app@example.com>")]
     Sender(&'static str),
+    #[error("{0} must be a port, such as 587")]
+    Port(&'static str),
+    #[error("{0} must be starttls, tls or none")]
+    EncryptionName(&'static str),
+    #[error("{backup} is set, but {main} isn't")]
+    OnlyBackup {
+        backup: &'static str,
+        main: &'static str,
+    },
     #[error("the encryption for the mail server in {0} can't be prepared")]
     Encryption(&'static str),
 }
