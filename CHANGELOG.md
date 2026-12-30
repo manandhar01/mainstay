@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.7 (2026-12-30)
+
+Nothing an app must do.
+
+- `mail::MailConfig`: reads the settings of the mail server and of its backup, by the same names in every app
+  (`SMTP_…`, `MAIL_FROM` and `SMTP_BACKUP_…`), and makes the `Mailer`. An app that wants it keeps one in its
+  settings in place of twelve fields of its own, and drops its own code that turns those into a `Mailer`.
+  `MailConfig::NAMES` lists the settings, for a test that the app's container gets them all.
+
 ## 0.2.6 (2026-12-29)
 
 Nothing an app must do.

@@ -95,6 +95,10 @@ name = "mail"
 required-features = ["mail"]
 
 [[test]]
+name = "mail_config"
+required-features = ["mail"]
+
+[[test]]
 name = "mail_log"
 required-features = ["mail"]
 
