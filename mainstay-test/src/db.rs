@@ -5,7 +5,7 @@ use std::{
     str::FromStr,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -56,11 +56,7 @@ impl TestDb {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("{app}_t_{}_{number}", std::process::id());
         let mut conn = connect().await;
-        run(
-            &mut conn,
-            format!(r#"CREATE DATABASE "{name}" TEMPLATE "{template}""#),
-        )
-        .await;
+        copy(&mut conn, &name, template).await;
         let _ = conn.close().await;
         let pool = PgPoolOptions::new()
             .max_connections(5)
@@ -223,6 +219,42 @@ async fn lock(conn: &mut PgConnection, sql: &'static str, key: i64) {
         .expect("use the lock");
 }
 
+/// A database is hundreds of small files, and much of a short test's time went into copying
+/// them. Where the server can clone them, it does.
+async fn copy(conn: &mut PgConnection, name: &str, template: &str) {
+    /// Cleared once cloning fails, so the other tests don't each try.
+    static CLONES: AtomicBool = AtomicBool::new(true);
+
+    if CLONES.load(Ordering::Relaxed) {
+        if copy_files(conn, "clone", name, template).await.is_ok() {
+            return;
+        }
+        CLONES.store(false, Ordering::Relaxed);
+    }
+    run(
+        conn,
+        format!(r#"CREATE DATABASE "{name}" TEMPLATE "{template}""#),
+    )
+    .await;
+}
+
+/// Fails before Postgres 18, which has no such setting, and where the server's disk or
+/// system can't do it. Nothing is left of the database then.
+async fn copy_files(
+    conn: &mut PgConnection,
+    method: &str,
+    name: &str,
+    template: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('file_copy_method', $1, false)")
+        .bind(method)
+        .execute(&mut *conn)
+        .await?;
+    let sql = format!(r#"CREATE DATABASE "{name}" TEMPLATE "{template}" STRATEGY FILE_COPY"#);
+    conn.execute(AssertSqlSafe(sql)).await?;
+    Ok(())
+}
+
 /// For names made here, which hold only letters, digits and `_`.
 async fn run(conn: &mut PgConnection, sql: String) {
     conn.execute(AssertSqlSafe(sql.clone()))
@@ -260,6 +292,46 @@ mod tests {
     /// An app name of this run's own, so copies of these tests can run at once.
     fn own(app: &str) -> String {
         format!("{app}{}", std::process::id())
+    }
+
+    #[tokio::test]
+    async fn a_copy_is_made_with_and_without_cloning() {
+        let app = own("mstcopy");
+        let mut admin = connect().await;
+        let (conn, template) = enter(&app, &MIGRATOR).await;
+        let migrations = async |name: &str| -> i64 {
+            let mut db = PgConnection::connect_with(&options().database(name))
+                .await
+                .unwrap();
+            let count = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
+                .fetch_one(&mut db)
+                .await
+                .unwrap();
+            db.close().await.unwrap();
+            count
+        };
+        let all = MIGRATOR.iter().count() as i64;
+
+        // A server that doesn't know the method refuses, and leaves nothing in the way.
+        let name = format!("{app}_t_0_0");
+        let refused = copy_files(&mut admin, "no such method", &name, &template).await;
+        assert!(refused.is_err());
+        assert!(oid(&mut admin, &name).await.is_none());
+
+        copy(&mut admin, &name, &template).await;
+        assert_eq!(migrations(&name).await, all);
+        drop_database(&mut admin, &name).await;
+
+        // Every later server has the plain method, so this is the path that clones take.
+        if copy_files(&mut admin, "copy", &name, &template)
+            .await
+            .is_ok()
+        {
+            assert_eq!(migrations(&name).await, all);
+        }
+        drop_database(&mut admin, &name).await;
+        conn.close().await.unwrap();
+        drop_database(&mut admin, &template).await;
     }
 
     /// Postgres keeps such locks per database: runs whose `DATABASE_URL` names different

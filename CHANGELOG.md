@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Nothing an app must do.
+
+- `mainstay-test`: where Postgres can clone files (18 or newer, on a disk that can), each test's database is a
+  clone of the template. That writes far less to disk, and a suite with many tests is a little faster.
+  Elsewhere it is copied as before.
+
 ## 0.2.8 (2026-12-30)
 
 Nothing an app must do.
