@@ -1,6 +1,8 @@
 //! Shared parts for self-hosted axum and Postgres apps. Each module works on plain
 //! values and stands alone; nothing is on by default and nothing starts by itself.
 
+#[cfg(feature = "bs")]
+pub mod bs;
 #[cfg(any(feature = "http", feature = "server"))]
 pub mod cause;
 #[cfg(feature = "http")]

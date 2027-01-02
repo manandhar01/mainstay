@@ -34,6 +34,7 @@ does. [`mainstay/examples/app.rs`](mainstay/examples/app.rs) shows how the parts
 | `codes` | `codes`: one-time codes sent by email, in a table of its own; turns on `db` |
 | `google` | `google`: who signed in, from the token that Google signs |
 | `openapi` | `utoipa` schemas; turns on `http` |
+| `bs` | `bs`: dates of the Nepali calendar, Bikram Sambat, to AD and back, and Nepal's fiscal year |
 
 An app that sets profiles for its own build should keep `argon2` and `blake2` optimised in `dev`, or
 each password check takes about a second in tests:

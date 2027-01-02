@@ -4,6 +4,9 @@
 
 Nothing an app must do.
 
+- New feature `bs`: dates of the Nepali calendar, Bikram Sambat, to AD and back, for BS 1970 to 2090, and
+  Nepal's fiscal year. Dates from BS 2084 on are provisional until its official calendar is out. An app with
+  a table of its own in the database keeps that, and a test that it is the same as `bs::days_in_month`.
 - `mainstay-test`: where Postgres can clone files (18 or newer, on a disk that can), each test's database is a
   clone of the template. That writes far less to disk, and a suite with many tests is a little faster.
   Elsewhere it is copied as before.
