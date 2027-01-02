@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.9 (2027-01-02)
 
 Nothing an app must do.
 
