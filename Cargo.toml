@@ -15,6 +15,7 @@ argon2 = "0.6"
 axum = "0.8"
 base64 = "0.23"
 bcrypt = "0.19"
+chrono = { version = "0.4", default-features = false }
 dotenvy = "0.15"
 envy = "0.4"
 hex = "0.4"

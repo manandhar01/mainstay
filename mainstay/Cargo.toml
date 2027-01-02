@@ -22,6 +22,7 @@ save-once = ["db", "sqlx/json"]
 codes = ["db"]
 google = ["dep:jsonwebtoken", "dep:reqwest", "dep:rustls", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:webpki-roots", "rustls/ring", "rustls/std"]
 openapi = ["http", "dep:utoipa"]
+bs = ["dep:chrono"]
 
 [dependencies]
 base64.workspace = true
@@ -35,6 +36,7 @@ anyhow = { workspace = true, optional = true }
 argon2 = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 bcrypt = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 jsonwebtoken = { workspace = true, optional = true }
